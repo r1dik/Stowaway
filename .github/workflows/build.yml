@@ -1,0 +1,42 @@
+name: Build
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Only what is already on GitHub's machine is used: no outside actions, no packages.
+      - name: Get the code
+        run: |
+          gh repo clone $env:GITHUB_REPOSITORY code -- --quiet
+          cd code; git checkout --quiet $env:GITHUB_SHA
+      - name: Build
+        id: build
+        run: cd code; ./build.ps1
+      - name: Check the parts
+        run: code\out\unit.exe
+      - name: Use it
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 45
+        run: |
+          cd code
+          powershell -NoProfile -ExecutionPolicy Bypass -File test\run.ps1
+      - name: Keep the results
+        if: always()
+        run: |
+          cd code
+          New-Item -ItemType Directory results -Force | Out-Null
+          "$env:GITHUB_SHA" | Set-Content results\commit.txt
+          Copy-Item out\Stowaway.exe results -ErrorAction SilentlyContinue
+          cd results; git init -q -b test-results; git add -A
+          git -c "user.name=github-actions[bot]" -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Results of $env:GITHUB_SHA"
+          git push -q -f "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git" test-results
