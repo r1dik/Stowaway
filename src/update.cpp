@@ -6,7 +6,7 @@
 #include <commctrl.h>
 #include <algorithm>
 
-static const wchar_t releases[] = L"https://api.github.com/repos/r1dik/cubbies/releases/latest";
+static const wchar_t releases[] = L"https://api.github.com/repos/r1dik/Stowaway/releases/latest";
 static const wchar_t ours[] = L"https://github.com/r1dik/"; // a download from anywhere else is refused
 
 // ---- just enough of JSON

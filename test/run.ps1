@@ -14,7 +14,8 @@ $bad = 0
 $steps = Get-Content "$PSScriptRoot\steps.txt"   # which parts of the tour to run; all of them before a version goes out
 if ($steps -contains "asks") { & "$root\out\drive.exe" $r asks "$root\out\Stowaway.exe" 2>&1 | Say; $bad += $LASTEXITCODE }
 if ($steps -contains "old") { # the last two released versions, built again from their own code
-  Set-Location $root; $n = 0; foreach ($c in @(git tag -l "v*" --sort=version:refname | Select-Object -Last 2)) { $n++; & git cat-file -e "$c^{commit}" 2>$null; if ($LASTEXITCODE) { continue }
+  Set-Location $root; $n = 0; $v = @(git tag -l "v*" --sort=version:refname | Select-Object -Last 2); if (!$v) { $v = @("42dda21") }; foreach ($c in $v) { # 42dda21 is 0.4.1, from before there were releases
+    $n++; & git cat-file -e "$c^{commit}" 2>$null; if ($LASTEXITCODE) { continue }
     & git worktree add -q "$root\out\w$n" $c 2>&1 | Out-Null; $b = "$root\out\w$n\build.ps1"; (Get-Content $b -Raw) -replace '(?m)^Run cl .*(DSTOWAWAY_TEST|/Od).*$', '' | Set-Content $b
     & powershell -NoProfile -ExecutionPolicy Bypass -File $b 2>&1 | Out-Null; Copy-Item "$root\out\w$n\out\Stowaway.exe" "$root\out\old$n.exe" -ErrorAction SilentlyContinue }
   & "$root\out\drive.exe" $r old "$root\out" 2>&1 | Say; $bad += $LASTEXITCODE }

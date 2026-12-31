@@ -1,4 +1,4 @@
-# Stowaway (working title)
+# Stowaway
 
 Boxes for the Windows desktop: games, programs, folders and files in named boxes, hidden and shown with a double click on the wallpaper. One small program, plain C++ and Windows calls, no packages. It goes online only when you press "Check for updates".
 
