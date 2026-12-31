@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"; Set-Location $PSScriptRoot
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
 cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] } }
 New-Item -ItemType Directory out, out\r, out\t, out\u, out\d -Force | Out-Null
-$libs = "ole32.lib", "oleaut32.lib", "uuid.lib", "shell32.lib", "shlwapi.lib", "comctl32.lib", "shcore.lib", "gdi32.lib", "user32.lib", "advapi32.lib", "winhttp.lib", "bcrypt.lib"
+$libs = "ole32.lib", "oleaut32.lib", "uuid.lib", "shell32.lib", "shlwapi.lib", "comctl32.lib", "shcore.lib", "gdi32.lib", "user32.lib", "advapi32.lib", "winhttp.lib", "bcrypt.lib", "windowscodecs.lib"
 $late = "ole32", "oleaut32", "shell32", "shlwapi", "comctl32", "shcore", "gdi32", "winhttp", "bcrypt" | ForEach-Object { "/DELAYLOAD:$_.dll" }   # so the waiting guard loads next to nothing
 $common = "/nologo", "/std:c++17", "/W4", "/wd4100", "/wd4458", "/wd4244", "/wd4267", "/wd4456", "/wd4457", "/wd4127", "/wd4702", "/wd4324", "/MT", "/GR-", "/D_HAS_EXCEPTIONS=0", "/D_CRT_SECURE_NO_WARNINGS", "/D_CRT_NONSTDC_NO_WARNINGS", "/utf-8", "/guard:cf"
 $src = "main", "model", "text", "games", "steamtags", "helper", "setup", "draw", "update" | ForEach-Object { "src\$_.cpp" }

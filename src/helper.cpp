@@ -4,6 +4,7 @@
 #include <shobjidl.h>
 #include <commctrl.h>
 #include <commoncontrols.h>
+#include <wincodec.h>
 #include <algorithm>
 
 template <class T> struct Com {
@@ -25,7 +26,16 @@ static void output(const Str& s) {
 
 // ---- pictures
 
+static bool drawnPicture(const Str& path, Slot& s) { // a .png that a game brings along, read by Windows' own decoder: Explorer shows a paper with a picture on it when previews are off
+    Com<IWICImagingFactory> w; Com<IWICBitmapDecoder> d; Com<IWICBitmapFrameDecode> f; Com<IWICBitmapScaler> z; Com<IWICFormatConverter> c; UINT x = 0, y = 0;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&w))) || FAILED(w->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d)) || FAILED(d->GetFrame(0, &f)) || FAILED(f->GetSize(&x, &y)) || !x || !y || x > 4096 || y > 4096) return false;
+    UINT most = std::max(x, y), px = (UINT)s.px, tw = std::max(1u, x * px / most), th = std::max(1u, y * px / most);
+    if (FAILED(w->CreateFormatConverter(&c)) || FAILED(c->Initialize(f.p, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) return false;
+    if (FAILED(w->CreateBitmapScaler(&z)) || FAILED(z->Initialize(c.p, tw, th, WICBitmapInterpolationModeFant)) || FAILED(z->CopyPixels(nullptr, tw * 4, tw * th * 4, (BYTE*)job + s.off))) return false;
+    s.w = tw; s.h = th; return true;
+}
 static bool picture(const Str& path, Slot& s) {
+    if (ends(path, L".png") && has(lower(path), L"\\content\\") && drawnPicture(path, s)) return true;
     Com<IShellItemImageFactory> f; HBITMAP bmp = nullptr;
     if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&f)))) return false;
     DWORD at = GetFileAttributesW(path.c_str()); // a file that is only online keeps its plain icon, so nothing gets downloaded for a picture
