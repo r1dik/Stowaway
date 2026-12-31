@@ -24,10 +24,6 @@ jobs:
         run: cd code; ./build.ps1
       - name: Check the parts
         run: code\out\unit.exe
-      - name: Look at the addresses
-        run: |
-          foreach ($n in "cubbies", "Stowaway", "stowaway") { "$n"; curl.exe -s -D - -o NUL "https://api.github.com/repos/r1dik/$n/releases/latest" | Select-String "^HTTP|^location" }
-          exit 0
       - name: Use it
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 45
