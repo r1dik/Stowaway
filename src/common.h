@@ -119,6 +119,10 @@ struct Layout {
     Strs gone;              // games the user took out
     std::vector<Rule> rules;
     int last = 0;           // the highest number a box ever had since the start, so none is used twice
+    int copied = 0;         // the day the last daily copy was made
+    bool news = true;       // ask once a day whether there is a newer version
+    int newsAt = 0;         // when it last did, in hours since 1970
+    Str newest;             // what the answer was
     ~Layout() { clear(); }
     void clear() { for (auto b : boxes) delete b; boxes.clear(); gone.clear(); rules.clear(); }
     Box* add(wchar_t kind, const Str& title, const Str& role = L"");
@@ -137,6 +141,8 @@ struct Moves { Strs names, from; int byHand = 0; }; // byHand: fit too, but the 
 Moves wouldMove(const Layout& l, const Rule& r); // what a rule would do if it came after the ones there are
 Str writeLayout(const Layout& l);
 bool readLayout(const Str& text, Layout& l);
+Str lookOf(const Layout& l);  // all that the user arranged, without counts and dates: the same for two layouts that look the same
+void goBack(Layout& now, Layout& then); // the boxes and icons as they were then; what came since isn't lost, and then gets what there was
 bool saveText(const Str& path, const Str& text);    // never leaves a half-written file
 
 struct Mon { Str id; RECT work; int dpi; bool primary; };
@@ -162,6 +168,10 @@ struct Sorted { Str kind; Str key; bool dead = false; Str shop; Str play; }; // 
 void sortDesktop(Layout& l, const std::vector<std::pair<Str, Sorted>>& desk, const std::vector<Found>& games, bool looked, int day);
 void splitGames(Layout& l, bool split, int day);
 bool tagBox(Layout& l, const Str& tag, bool on, int from = 0); // a box for one kind of game, like co-op; from: the box whose menu it was picked in
+// A box can be for games of two kinds at once: its role is then "tag:Co-op|Action".
+Str kindName(const Str& tag);   // "Co-op + Action"
+bool kindFits(const Str& tag, const Strs& tags);
+Moves wouldTake(const Layout& l, const Str& tag); // what such a box would get now, and from where
 bool sortByUse(Box& b);     // true when something moved
 bool rankPlayed(Box& b);    // true when the order of what was played last changed
 std::vector<int> orderOf(const Box& b, int cols); // the items that are there, as they show in a box this many icons wide
@@ -194,7 +204,7 @@ const std::vector<Str>& featureNames();
 // ---- the other process (helper.cpp)
 // Anything that lets other companies' code in (icons, right-click menus, opening things) happens in
 // a short-lived second copy of the program, so it can't slow down, bloat or crash the boxes.
-enum JobKind { JobIcons = 1, JobScan, JobMenu, JobOpen, JobRename, JobPick, JobUpdate, JobSpace };
+enum JobKind { JobIcons = 1, JobScan, JobMenu, JobOpen, JobRename, JobPick, JobUpdate, JobSpace, JobNews };
 enum { WM_JOB = WM_APP + 1, WM_TRAY, WM_AGAIN, WM_STOP, WM_DUMP, WM_LATER, WM_PICTURE };
 enum { AskRename = 1, AskTakeOut, AskLoose, AskOpened, AskMoveTo = 100 };
 struct Slot { int px, w, h; LONG state; DWORD off; };
@@ -213,6 +223,7 @@ bool readRelease(const std::string& json, Release& r);
 bool newer(const Str& a, const Str& b);
 std::string sha256(const std::string& data);
 void checkForUpdate(HWND w);
+Str newsText();             // "ok", and the newest version if there is one that can be had; nothing when GitHub couldn't be asked
 
 // ---- getting in and out (setup.cpp)
 Str homeDir();              // where the layout is kept

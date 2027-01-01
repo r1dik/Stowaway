@@ -312,6 +312,7 @@ int helperMain(const wchar_t* arg) {
         case JobPick: pick(); break;
         case JobUpdate: checkForUpdate(helperWindow()); break;
         case JobSpace: space(); break;
+        case JobNews: output(newsText()); break;
     }
     // Leaving without OleUninitialize on purpose: add-ons that misbehave while closing can't hold things up.
     ExitProcess(0);

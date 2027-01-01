@@ -1,5 +1,6 @@
-// "Check for updates": asks GitHub for the newest version, only when the user picks it. Runs in the
-// short-lived second copy. Nothing is started that doesn't match the checksum of the release.
+// "Check for updates": asks GitHub for the newest version. Once a day only for its number, for the mark
+// on the icon, unless that is switched off; the rest only when the user picks it. Runs in the short-lived
+// second copy. Nothing is started that doesn't match the checksum of the release.
 #include "common.h"
 #include <winhttp.h>
 #include <bcrypt.h>
@@ -121,12 +122,23 @@ static int ask(HWND w, const wchar_t* head, const Str& text, const wchar_t* butt
     int pick = 0; TaskDialogIndirect(&t, &pick, nullptr, nullptr); return pick;
 }
 
-void checkForUpdate(HWND w) {
-    SetForegroundWindow(w);
-    Str from = releases, allowed = ours;
+static void where(Str& from, Str& allowed) {
+    from = releases; allowed = ours;
 #ifdef STOWAWAY_TEST
     if (!env(L"STOWAWAY_RELEASES").empty()) { from = env(L"STOWAWAY_RELEASES"); allowed = L"http://127.0.0.1:"; }
 #endif
+}
+
+Str newsText() {
+    Str from, allowed; where(from, allowed); std::string t; Release r; int code = fetch(from, t, 4 << 20);
+    if (code == 404) return L"ok";
+    if (code != 200 || !readRelease(t, r)) return L"";
+    return starts(r.url, allowed.c_str()) && isSha(r.sha) ? L"ok\t" + r.version : L"ok"; // one that couldn't be installed gets no mark
+}
+
+void checkForUpdate(HWND w) {
+    SetForegroundWindow(w);
+    Str from, allowed; where(from, allowed);
     std::string t; Release r; int code = fetch(from, t, 4 << 20);
     if (code == 404) { ask(w, L"There is nothing to update from yet", L"Stowaway's page on GitHub is private or has no versions on it, so there's nothing to look at. You have version " VERSION L".", nullptr); return; }
     if (code == 403 || code == 429) { ask(w, L"GitHub is busy", L"It asks to try again later. You have version " VERSION L".", nullptr); return; }

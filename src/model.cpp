@@ -107,7 +107,8 @@ Str writeLayout(const Layout& l) {
     Str o = L"stowaway\t1\r\n";
     auto opt = [&](const wchar_t* n, int v) { o += L"opt\t" + Str(n) + L"\t" + num(v) + L"\r\n"; };
     opt(L"icon", l.icon); opt(L"see", l.see); opt(L"split", l.split); opt(L"games", l.games); opt(L"lock", l.lock);
-    opt(L"single", l.single); opt(L"sort", l.sort); opt(L"welcomed", l.welcomed); opt(L"mended", l.mended); opt(L"key", l.key); opt(L"join", l.join);
+    opt(L"single", l.single); opt(L"sort", l.sort); opt(L"welcomed", l.welcomed); opt(L"mended", l.mended); opt(L"key", l.key); opt(L"join", l.join); opt(L"copied", l.copied); opt(L"news", l.news); opt(L"newsat", l.newsAt);
+    if (!l.newest.empty()) o += L"newest\t" + escape(l.newest) + L"\r\n";
     for (auto& g : l.gone) o += L"gone\t" + escape(g) + L"\r\n";
     for (auto b : l.boxes) {
         o += L"box\t" + num(b->id) + L"\t" + b->kind + L"\t" + escape(b->role) + L"\t" + num(b->color) + L"\t" + num(b->rolled) + L"\t" + num(b->keep) + L"\t"
@@ -139,7 +140,9 @@ bool readLayout(const Str& text, Layout& l) {
             else if (f[1] == L"see") l.see = std::min(100, std::max(10, v));
             else if (f[1] == L"split") l.split = v; else if (f[1] == L"games") l.games = v; else if (f[1] == L"lock") l.lock = v;
             else if (f[1] == L"single") l.single = v; else if (f[1] == L"sort") l.sort = v; else if (f[1] == L"welcomed") l.welcomed = v; else if (f[1] == L"mended") l.mended = v; else if (f[1] == L"key") l.key = v && !keyFits(v) ? KEY_FIRST : v; else if (f[1] == L"join") l.join = v;
-        } else if (f[0] == L"gone" && f.size() > 1) l.gone.push_back(unescape(f[1]));
+            else if (f[1] == L"copied") l.copied = v; else if (f[1] == L"news") l.news = v; else if (f[1] == L"newsat") l.newsAt = v;
+        } else if (f[0] == L"newest" && f.size() > 1) { Str v = unescape(f[1]); if (v.size() < 20 && v.find_first_not_of(L"0123456789.") == Str::npos) l.newest = v; }
+        else if (f[0] == L"gone" && f.size() > 1) l.gone.push_back(unescape(f[1]));
         else if (f[0] == L"rule" && f.size() > 3 && f[1].size() == 1 && wcschr(L"NEF", f[1][0]) && l.rules.size() < 200) l.rules.push_back({f[1][0], unescape(f[3]), _wtoi(f[2].c_str())});
         else if (f[0] == L"box" && f.size() > 13 && f[2].size() == 1 && wcschr(L"NRFO", f[2][0])) {
             int id = _wtoi(f[1].c_str());
@@ -161,6 +164,43 @@ bool readLayout(const Str& text, Layout& l) {
     }
     l.rest(); tidy(l);
     return end;
+}
+
+static Str tokenOf(const Item& i) { return lower(Str(1, i.kind) + L"\t" + i.id); }
+
+Str lookOf(const Layout& l) {
+    Str o = num(l.icon) + L"," + num(l.see) + L"," + num(l.split) + L"," + num(l.games) + L"," + num(l.sort) + L"\n"; Strs gone = l.gone; std::sort(gone.begin(), gone.end()); for (auto& g : gone) o += g + L"\n";
+    for (auto b : l.boxes) {
+        o += L"box\t" + num(b->id) + b->kind + b->role + L"\t" + b->title + L"\t" + b->path + L"\t" + b->mon + L"\t" + fixed(b->x) + L"\t" + fixed(b->y) + L"\t" + fixed(b->w) + L"\t" + fixed(b->h) + L"\t" + num(b->color * 32 + b->rolled + b->keep * 2 + b->byUse * 4 + b->recent * 8) + L"\t" + num(b->tab) + L"\n"; if (b->kind == 'F') continue;
+        Strs v; for (auto& i : b->items) v.push_back(tokenOf(i) + L"\t" + i.name + num(i.hand)); if (b->byUse) std::sort(v.begin(), v.end()); for (auto& x : v) o += x + L"\n";
+    }
+    for (auto& r : l.rules) o += Str(1, r.kind) + num(r.box) + r.text + L"\n";
+    return o;
+}
+void goBack(Layout& now, Layout& then) {
+    struct Had { Str token; Item i; int box; wchar_t kind; Str role, title; bool used; }; std::vector<Had> had; // what is known about each icon stays; only its place is as it was
+    for (auto b : now.boxes) if (b->kind != 'F') for (auto& i : b->items) { Str t = tokenOf(i); had.push_back({t, std::move(i), b->id, b->kind, b->role, b->title, false}); }
+    for (auto b : then.boxes) {
+        if (b->kind == 'F') { for (auto o : now.boxes) if (o->kind == 'F' && same(o->path, b->path) && b->items.empty()) b->items = std::move(o->items); continue; }
+        for (auto& i : b->items) {
+            Str t = tokenOf(i); Had* h = nullptr; for (auto& x : had) if (!x.used && x.token == t) { h = &x; break; }
+            if (!h) { if (i.kind != 'L') i.here = false; continue; } // gone since, or not looked for yet: the next look tells
+            Item n = std::move(h->i); h->used = true; n.hand = i.hand; n.name = i.name; n.sel = false; n.used = std::max(n.used, i.used); n.last = std::max(n.last, i.last); n.seen = std::max(n.seen, i.seen); i = std::move(n);
+        }
+    }
+    // What came since: in the same box if it was there, or where new things go. A link is known only here, so it's never dropped.
+    for (auto& h : had) {
+        if (h.used || (h.i.kind == 'G' && std::find(then.gone.begin(), then.gone.end(), h.i.id) != then.gone.end())) continue;
+        Box* b = then.byId(h.box); if (!b || b->kind != h.kind || h.kind == 'O' || b->role != h.role || (h.role.empty() && b->title != h.title)) b = nullptr;
+        if (!b) b = then.byRole(h.role); if (b && b->kind == 'F') b = nullptr;
+        h.i.sel = false; if (!b) { b = then.rest(); h.i.hand &= h.kind == 'R'; }
+        b->items.push_back(std::move(h.i));
+    }
+    then.last = std::max(then.last, now.last);
+    for (auto b : now.boxes) b->items.clear();
+    now.boxes.swap(then.boxes); now.gone.swap(then.gone); now.rules.swap(then.rules);
+    std::swap(now.icon, then.icon); std::swap(now.see, then.see); std::swap(now.split, then.split); std::swap(now.games, then.games); std::swap(now.sort, then.sort); now.last = then.last;
+    tidy(now); // the key, the clicks and what is asked online are settings, and stay
 }
 
 bool saveText(const Str& path, const Str& text) {
@@ -292,11 +332,30 @@ static void adoptGames(Layout& l) { // a box the user made and called Games does
     if (!l.byRole(L"games")) for (auto b : l.boxes) if (b->kind == 'N' && b->role.empty() && plainTitle(b->title) == L"games") { b->role = L"games"; return; }
 }
 
-static Str tokenOf(const Item& i) { return lower(Str(1, i.kind) + L"\t" + i.id); }
+Str kindName(const Str& tag) { Str o; for (wchar_t c : tag) { if (c == '|') o += L" + "; else o += c; } return o; }
+bool kindFits(const Str& tag, const Strs& tags) {
+    for (auto& k : split(tag, '|')) { bool have = false; for (auto& t : tags) have |= same(t, k); if (!have) return false; }
+    return !tag.empty();
+}
+static bool isMix(const Str& role) { return starts(role, L"tag:") && role.find('|') != Str::npos; }
+// Whether a box for this kind takes the icon from where it is now, when the user asks for that box by
+// name: also games put in Games by hand, but not what the user put in other boxes. from: the box whose menu it was picked in.
+static bool taken(const Layout& l, const Box& x, const Item& i, const Str& tag, int from, bool* byHand = nullptr) {
+    bool mix = isMix(L"tag:" + tag), ours = x.role == L"games" || isShop(x.role) || x.kind == 'R' || x.id == from;
+    if (x.kind == 'F' || x.kind == 'O' || (starts(x.role, L"tag:") && (!mix || isMix(x.role)))) return false; // two kinds go before one
+    if (!kindFits(tag, i.tags) || i.dead || i.kind == 'L' || ruleFor(l, i, i.folder)) return false;
+    if (i.hand && (!ours || starts(x.role, L"tag:"))) { if (byHand) *byHand = true; return false; }
+    return true;
+}
+Moves wouldTake(const Layout& l, const Str& tag) {
+    Moves m; for (auto b : l.boxes) for (auto& i : b->items) { bool hand = false; if (!i.here) continue; if (taken(l, *b, i, tag, 0, &hand)) { m.names.push_back(labelIn(i, i.folder)); m.from.push_back(b->title); } m.byHand += hand; }
+    return m;
+}
 
 static Box* gameBox(Layout& l, const Str& shop, const Strs& tags) {
     // A game shows once, in the first box that fits it; boxes for a kind of game come before the rest.
-    for (auto b : l.boxes) if (starts(b->role, L"tag:")) for (auto& t : tags) if (same(b->role.substr(4), t)) return b;
+    // Two kinds at once say more than one, so those boxes come first of all.
+    for (bool mix : {true, false}) for (auto b : l.boxes) if (starts(b->role, L"tag:") && isMix(b->role) == mix && kindFits(b->role.substr(4), tags)) return b;
     if (l.split && !shop.empty()) {
         if (Box* b = l.byRole(shop)) return b;
         if (std::find(l.gone.begin(), l.gone.end(), L"box:" + shop) == l.gone.end())
@@ -486,17 +545,15 @@ bool tagBox(Layout& l, const Str& tag, bool on, int from) {
     if (on == (b != nullptr)) return false;
     if (on) {
         // A box the user already made for this, by its name, is the one to fill.
-        for (auto x : l.boxes) if (!b && x->kind == 'N' && x->role.empty() && plainTitle(x->title) == plainTitle(tag)) { b = x; b->role = L"tag:" + tag; }
-        if (!b) { b = l.add('N', tag, L"tag:" + tag); b->color = (int)l.boxes.size() % 8; }
+        for (auto x : l.boxes) if (!b && x->kind == 'N' && x->role.empty() && plainTitle(x->title) == plainTitle(kindName(tag))) { b = x; b->role = L"tag:" + tag; }
+        if (!b) { b = l.add('N', kindName(tag), L"tag:" + tag); b->color = (int)l.boxes.size() % 8; }
         l.games = true;
         // Asked for by name, so what is known already goes there at once, also games that were put in
         // Games by hand. Boxes the user made for something else keep theirs. The next look finds the rest.
         for (auto x : l.boxes) {
-            bool ours = x->role == L"games" || isShop(x->role) || x->kind == 'R' || x->id == from;
-            if (x == b || x->kind == 'F' || x->kind == 'O' || starts(x->role, L"tag:")) continue;
+            if (x == b) continue;
             for (size_t n = 0; n < x->items.size();) {
-                Item& i = x->items[n]; bool fits = false; for (auto& t : i.tags) fits |= same(t, tag);
-                if (!fits || i.dead || i.kind == 'L' || (i.hand && !ours)) { n++; continue; }
+                Item& i = x->items[n]; if (!taken(l, *x, i, tag, from)) { n++; continue; }
                 i.hand = i.sel = false; b->items.push_back(std::move(i)); x->items.erase(x->items.begin() + n);
             }
         }

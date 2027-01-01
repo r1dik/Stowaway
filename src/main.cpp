@@ -6,7 +6,7 @@
 #include <shobjidl.h>
 #include <shellscalingapi.h>
 
-enum { T_SAVE = 1, T_DESK, T_SHOP, T_SCREENS, T_FIND, T_FADE, T_OPEN, T_SHUT, T_ICONS, T_LIFT, T_LOOK, T_UP, T_EARLY, T_FOLD, T_TRAY, T_PLAYED };
+enum { T_SAVE = 1, T_DESK, T_SHOP, T_SCREENS, T_FIND, T_FADE, T_OPEN, T_SHUT, T_ICONS, T_LIFT, T_LOOK, T_UP, T_EARLY, T_FOLD, T_TRAY, T_PLAYED, T_NEWS };
 static const double TITLE = 30, PAD = 8, REACH = 8;
 static const uint32_t palette[] = {0x6C8CFF, 0x35C7B0, 0xF2B134, 0xF2726B, 0xA889F5, 0x72C86B, 0xEC7FB4, 0xA6ADBB};
 static const wchar_t* const colorNames[] = {L"Blue", L"Teal", L"Amber", L"Coral", L"Violet", L"Green", L"Pink", L"Grey"};
@@ -34,20 +34,32 @@ static void paint(Box& b);
 static void changed() { SetTimer(mainWnd, T_SAVE, 1000, nullptr); }
 static Str layoutPath() { return homeDir() + L"\\layout.txt"; }
 
+static int localDay() { FILETIME t, l; GetSystemTimeAsFileTime(&t); SYSTEMTIME s, z; FileTimeToSystemTime(&t, &s); SystemTimeToTzSpecificLocalTime(nullptr, &s, &z); SystemTimeToFileTime(&z, &l); return (int)((((ULONGLONG)l.dwHighDateTime << 32) | l.dwLowDateTime) / 864000000000ULL); }
+static bool filed; // the layout on the disk has boxes that were put somewhere
+static void keepCopy() { // the first time each day: how the layout was before anything changed, kept for a week of use
+    int d = localDay(); if (L.copied == d || !filed) return;
+    if (CopyFileW(layoutPath().c_str(), (homeDir() + L"\\layout-" + num(d % 7) + L".txt").c_str(), FALSE)) L.copied = d;
+}
 static void save() {
-    KillTimer(mainWnd, T_SAVE);
-    saveText(layoutPath(), writeLayout(L));
+    KillTimer(mainWnd, T_SAVE); keepCopy();
+    if (saveText(layoutPath(), writeLayout(L))) { filed = false; for (auto b : L.boxes) filed |= !b->mon.empty(); }
+}
+struct Kept { Str path; FILETIME at; int why; }; // why: 1 before going back to an earlier one, 2 before starting over
+static std::vector<Kept> keptLayouts() { // the newest first
+    std::vector<Kept> v; WIN32_FIND_DATAW d; Str h = homeDir() + L"\\"; HANDLE f = FindFirstFileW((h + L"layout-*.txt").c_str(), &d); if (f == INVALID_HANDLE_VALUE) return v;
+    do if (!same(d.cFileName, L"layout-damaged.txt")) v.push_back({h + d.cFileName, d.ftLastWriteTime, starts(d.cFileName, L"layout-back-") ? 1 : same(d.cFileName, L"layout-before.txt") ? 2 : 0}); while (FindNextFileW(f, &d));
+    FindClose(f); std::sort(v.begin(), v.end(), [](const Kept& a, const Kept& b) { return CompareFileTime(&a.at, &b.at) > 0; }); return v;
 }
 static void load() {
     std::string t; Str h = homeDir(); CreateDirectoryW(h.c_str(), nullptr);
     for (int k = 0; k < 20 && isFile(layoutPath()) && !readFile(layoutPath(), t); k++) Sleep(100); // someone else is reading it, like a virus scanner
     if (readFile(layoutPath(), t) && readLayout(wide(t), L)) {
-        // One copy for each of the last days it was used, in case a layout is ever spoiled.
-        CopyFileW(layoutPath().c_str(), (h + L"\\layout-" + num(today() % 7) + L".txt").c_str(), FALSE);
-        return;
+        for (auto b : L.boxes) filed |= !b->mon.empty();
+        if (filed) CopyFileW(layoutPath().c_str(), (h + L"\\layout-last.txt").c_str(), FALSE); // in case a layout is ever spoiled
+        keepCopy(); return;
     }
     if (isFile(layoutPath())) CopyFileW(layoutPath().c_str(), (h + L"\\layout-damaged.txt").c_str(), FALSE);
-    for (int back = 0; back < 7; back++) if (readFile(h + L"\\layout-" + num((today() - back + 7) % 7) + L".txt", t) && readLayout(wide(t), L)) return;
+    for (auto& k : keptLayouts()) if (!k.why && readFile(k.path, t) && readLayout(wide(t), L)) return;
     L.clear(); L.rest();
 }
 
@@ -1007,9 +1019,45 @@ static void quit(bool normal) {
     ExitProcess(0);
 }
 
-enum { M_HIDE = 1, M_NEW, M_FOLDER, M_ONE, M_SPLIT, M_NOGAMES, M_BACK, M_SORT, M_LOCK, M_SINGLE, M_START, M_ABOUT, M_QUIT, M_REMOVE, M_REPORT, M_KEY, M_UPDATE, M_JOIN, M_RULES, M_SPACE, M_ICON = 30, M_SEE = 40, B_NAME = 60, B_ROLL, B_KEEP, B_SORT, B_FIT, B_REMOVE, B_OPEN, B_USE, B_SPLIT, B_RECENT, B_COLOR = 80, M_KIND = 200, M_KINDS = 300, B_JOIN = 1000 };
+enum { M_HIDE = 1, M_NEW, M_FOLDER, M_ONE, M_SPLIT, M_NOGAMES, M_BACK, M_SORT, M_LOCK, M_SINGLE, M_START, M_ABOUT, M_QUIT, M_REMOVE, M_REPORT, M_KEY, M_UPDATE, M_JOIN, M_RULES, M_SPACE, M_NEWS, M_MIX, M_ICON = 30, M_SEE = 40, B_NAME = 60, B_ROLL, B_KEEP, B_SORT, B_FIT, B_REMOVE, B_OPEN, B_USE, B_SPLIT, B_RECENT, B_COLOR = 80, M_KIND = 200, M_KINDS = 300, M_EARLIER = 400, B_JOIN = 1000 };
 static const int iconSizes[] = {32, 48, 64, 96}, sees[] = {25, 45, 62, 80, 100};
-static bool updating, spacing; static void report(); static void keyWindow(); static void rulesWindow();
+static bool updating, spacing; static void report(); static void keyWindow(); static void rulesWindow(); static void mixWindow(int from); static void diceClose(); static void news(bool now); static bool marked(); static void addTray();
+static HWND rulesWnd, mixWnd;
+
+static void setKind(const Str& t, bool on, int from) { // a box for one kind of game, or for two at once
+    auto w = windows(); tagBox(L, t, on, from); closeGone(w); if (Box* b = L.byRole(L"tag:" + t)) newKind = shown(*b).empty() ? b->id : 0;
+    arrange(); changed(); scan(true); for (auto b : L.boxes) if (starts(b->role, L"tag:")) paint(*b);
+}
+
+// ---- going back to an earlier layout
+
+struct Early { Str path, text; }; static std::vector<Early> earlier;
+static Str dayText(FILETIME f) { // "Today, 5:12 AM", "Wednesday, December 30, 11:40 PM"
+    SYSTEMTIME u, t; FileTimeToSystemTime(&f, &u); SystemTimeToTzSpecificLocalTime(nullptr, &u, &t); FILETIME l; SystemTimeToFileTime(&t, &l); int d = localDay() - (int)((((ULONGLONG)l.dwHighDateTime << 32) | l.dwLowDateTime) / 864000000000ULL);
+    wchar_t day[80] = L"", time[40] = L""; GetDateFormatEx(L"en-US", 0, &t, L"dddd, MMMM d", day, 80, nullptr); GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &t, nullptr, time, 40);
+    return (d == 0 ? L"Today" : d == 1 ? L"Yesterday" : Str(day)) + L", " + time;
+}
+static void findEarlier() { // only the ones that look different, from now and from each other
+    earlier.clear(); Strs looks = {lookOf(L)};
+    for (auto& k : keptLayouts()) {
+        std::string t; Layout l; if (!readFile(k.path, t) || !readLayout(wide(t), l)) continue;
+        int placed = 0; for (auto b : l.boxes) placed += !b->mon.empty() && b->kind != 'O'; Str s = lookOf(l); if (!placed || std::find(looks.begin(), looks.end(), s) != looks.end()) continue;
+        looks.push_back(s); earlier.push_back({k.path, dayText(k.at) + (k.why == 1 ? L", before you went back" : k.why == 2 ? L", before you started over" : L"") + L"\t" + num(placed) + (placed == 1 ? L" box" : L" boxes")});
+    }
+}
+static void goBackTo(const Str& path) {
+    std::string t; Layout then; if (!readFile(path, t) || !readLayout(wide(t), then)) { MessageBoxW(mainWnd, L"That layout can't be read any more. Nothing was changed.", L"Stowaway", MB_OK | MB_ICONWARNING); return; }
+    putBack(false); diceClose(); if (rulesWnd) DestroyWindow(rulesWnd); if (mixWnd) DestroyWindow(mixWnd);
+    // How it is now is kept first, so that going back can be undone too.
+    bool have = false; Str s = lookOf(L), old; FILETIME oldest = {~0u, ~0u}; for (auto& k : keptLayouts()) { std::string x; Layout l; have |= readFile(k.path, x) && readLayout(wide(x), l) && lookOf(l) == s; }
+    for (int n = 0; n < 3; n++) { Str p = homeDir() + L"\\layout-back-" + num(n) + L".txt"; WIN32_FILE_ATTRIBUTE_DATA a; if (same(p, path)) continue; if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a)) { old = p; break; } if (CompareFileTime(&a.ftLastWriteTime, &oldest) < 0) { oldest = a.ftLastWriteTime; old = p; } }
+    if (!have && !saveText(old, writeLayout(L))) { MessageBoxW(mainWnd, L"The present layout couldn't be saved first, so nothing was changed.", L"Stowaway", MB_OK | MB_ICONWARNING); return; }
+    auto w = windows(); std::vector<std::pair<int, HWND>> was; for (auto b : L.boxes) was.push_back({b->id, b->wnd});
+    dropBox = dropTab = nullptr; newKind = 0; goBack(L, then);
+    for (auto b : L.boxes) for (auto& x : was) if (x.first == b->id && x.second) { b->wnd = x.second; x.second = nullptr; SetWindowTextW(b->wnd, b->title.c_str()); break; }
+    for (auto b : then.boxes) b->wnd = nullptr;
+    closeGone(w); dropFonts(); readFolderBoxes(); watch(); changed(); arrange(); scan(true); played(); watchPlayed(); setHidden(false); SetTimer(mainWnd, T_ICONS, 100, nullptr);
+}
 static void doMenu(int c, POINT p, int from = 0) { // from: the box whose menu it was
     if (c == M_REPORT) report();
     if (c == M_HIDE) { if (called) { putBack(true); setHidden(true); } else setHidden(!hidden); }
@@ -1025,7 +1073,10 @@ static void doMenu(int c, POINT p, int from = 0) { // from: the box whose menu i
     if (c == M_NEW) newBox(p, 'N', L"");
     if (c == M_FOLDER) folderBox(p);
     if (c == M_ONE || c == M_SPLIT) { auto w = windows(); splitGames(L, c == M_SPLIT, today()); closeGone(w); arrange(); changed(); watch(); scan(true); }
-    if (c >= M_KIND && c < M_KINDS && c - M_KIND < (int)kindMenu.size()) { Str t = kindMenu[c - M_KIND]; auto w = windows(); tagBox(L, t, !L.byRole(L"tag:" + t), from); closeGone(w); if (Box* b = L.byRole(L"tag:" + t)) newKind = shown(*b).empty() ? b->id : 0; arrange(); changed(); scan(true); for (auto b : L.boxes) if (starts(b->role, L"tag:")) paint(*b); }
+    if (c >= M_KIND && c < M_KINDS && c - M_KIND < (int)kindMenu.size()) { Str t = kindMenu[c - M_KIND]; setKind(t, !L.byRole(L"tag:" + t), from); }
+    if (c >= M_EARLIER && c < M_EARLIER + 50 && c - M_EARLIER < (int)earlier.size()) goBackTo(Str(earlier[c - M_EARLIER].path));
+    if (c == M_MIX) mixWindow(from);
+    if (c == M_NEWS) { L.news = !L.news; addTray(); changed(); news(false); }
     if (c == M_NOGAMES) { L.games = false; changed(); watch(); scan(true); }
     if (c == M_BACK) { L.gone.erase(std::remove_if(L.gone.begin(), L.gone.end(), [](const Str& g) { return !starts(g, L"box:"); }), L.gone.end()); scan(true); }
     if (c == M_SORT) { L.sort = !L.sort; changed(); if (L.sort) scan(false); }
@@ -1034,7 +1085,7 @@ static void doMenu(int c, POINT p, int from = 0) { // from: the box whose menu i
     if (c == M_START) startWithWindows(!startsWithWindows());
     if (c == M_QUIT) quit(true);
     if (c == M_REMOVE) beginRemove();
-    if (c == M_ABOUT) MessageBoxW(mainWnd, L"Stowaway " VERSION L"\n\nDouble-click an empty part of the desktop to hide the boxes, and again to show them.\nDouble-click a box's name to roll it up.\nCtrl and the mouse wheel over a box changes the icon size.\nThe key in this menu brings the boxes up over your windows. Then type a few letters to find something and press Enter to open it.\nRight-click a box's name to join it with another box, as tabs, or to split it off again. There you can also keep the games you played last on top.\nThe dice at the top of a box with games picks one for you.\n\nYour files stay in the folders they were in. A box only remembers which icons it shows, and something you drag in from elsewhere is a link to the real one. Stowaway only goes online when you pick \"Check for updates\", to ask GitHub for the newest version.\n\nFor your normal desktop, pick \"Put my normal desktop back\" in this menu. To take Stowaway off this PC, pick \"Remove Stowaway\".", L"Stowaway", MB_OK | MB_ICONINFORMATION);
+    if (c == M_ABOUT) MessageBoxW(mainWnd, L"Stowaway " VERSION L"\n\nDouble-click an empty part of the desktop to hide the boxes, and again to show them.\nDouble-click a box's name to roll it up.\nCtrl and the mouse wheel over a box changes the icon size.\nThe key in this menu brings the boxes up over your windows. Then type a few letters to find something and press Enter to open it.\nRight-click a box's name to join it with another box, as tabs, or to split it off again. There you can also keep the games you played last on top.\n\"Go back to an earlier layout\" in this menu puts the boxes back as they were on another day.\nThe dice at the top of a box with games picks one for you.\n\nYour files stay in the folders they were in. A box only remembers which icons it shows, and something you drag in from elsewhere is a link to the real one. Stowaway goes online only to ask GitHub for its newest version: once a day for the mark on its icon, which you can turn off in this menu, and when you pick \"Check for updates\". Nothing is installed until you say so.\n\nFor your normal desktop, pick \"Put my normal desktop back\" in this menu. To take Stowaway off this PC, pick \"Remove Stowaway\".", L"Stowaway", MB_OK | MB_ICONINFORMATION);
     if (c >= M_ICON && c < M_ICON + 4) { L.icon = iconSizes[c - M_ICON]; dropFonts(); arrange(); changed(); }
     if (c >= M_SEE && c < M_SEE + 5) { L.see = sees[c - M_SEE]; for (auto b : L.boxes) paint(*b); changed(); }
 }
@@ -1051,7 +1102,8 @@ static void commonMenu(HMENU m, bool tray = false) {
     std::vector<Str> top; for (auto& x : by) if (!isFeature(x.first) && ((nt++ < 40) || L.byRole(L"tag:" + x.first))) top.push_back(x.first);
     std::sort(top.begin(), top.end(), [](const Str& a, const Str& b) { return StrCmpLogicalW(a.c_str(), b.c_str()) < 0; });
     int row = 0; for (auto& t : top) { if (row && row % 20 == 0) { kindMenu.push_back(t); AppendMenuW(kt, MF_STRING | MF_MENUBARBREAK | (L.byRole(L"tag:" + t) ? MF_CHECKED : 0), M_KIND + (int)kindMenu.size() - 1, (menuText(t) + L"\t" + num(count(t))).c_str()); } else add(kt, t); row++; }
-    if (!kindMenu.empty()) { if (!top.empty()) { line(k, 0, L""); sub(k, kt, L"More kinds"); } line(g, 0, L""); sub(g, k, L"A box for a kind of game"); }
+    if (!kindMenu.empty()) { bool mixed = false; for (auto b : L.boxes) if (starts(b->role, L"tag:") && b->role.find('|') != Str::npos) { if (!mixed) line(k, 0, L""); mixed = true; kindMenu.push_back(b->role.substr(4)); line(k, M_KIND + (int)kindMenu.size() - 1, (menuText(kindName(b->role.substr(4))) + L"\t" + num((long long)shown(*b).size())).c_str(), true); }
+        line(k, 0, L""); if (!top.empty()) sub(k, kt, L"More kinds"); line(k, M_MIX, L"Two kinds at once..."); line(g, 0, L""); sub(g, k, L"A box for a kind of game"); }
     else { line(g, 0, L""); line(g, 0xFFFF, scanning ? L"A box for a kind of game (still looking)" : L"A box for a kind of game (Steam's notes couldn't be read)", false, true); DestroyMenu(k); DestroyMenu(kt); }
     bool some = false; for (auto& x : L.gone) some |= !starts(x, L"box:");
     line(g, 0, L""); line(g, M_BACK, L"Bring back games I took out", false, !some); if (tray) { line(g, 0, L""); line(g, M_SPACE, L"Space check..."); }
@@ -1066,7 +1118,9 @@ static void trayMenu() {
     HMENU m = CreatePopupMenu(); POINT p; GetCursorPos(&p);
     line(m, M_HIDE, hidden ? L"Show the boxes" : L"Hide the boxes"); SetMenuDefaultItem(m, M_HIDE, FALSE); line(m, 0, L"");
     commonMenu(m, true);
-    line(m, 0, L""); line(m, M_START, L"Start with Windows", startsWithWindows()); line(m, M_ABOUT, L"How it works"); line(m, M_UPDATE, L"Check for updates", false, updating); line(m, M_REPORT, L"Save a report of what it sees"); line(m, 0, L"");
+    line(m, 0, L""); line(m, M_START, L"Start with Windows", startsWithWindows()); line(m, M_ABOUT, L"How it works"); line(m, M_UPDATE, (L"Check for updates" + (marked() ? L" (" + L.newest + L" is out)" : Str())).c_str(), false, updating); line(m, M_NEWS, L"Show a mark when an update is out", L.news); line(m, M_REPORT, L"Save a report of what it sees"); line(m, 0, L"");
+    findEarlier(); HMENU e = CreatePopupMenu(); for (size_t n = 0; n < earlier.size(); n++) line(e, M_EARLIER + (int)n, menuText(earlier[n].text).c_str());
+    if (earlier.empty()) { DestroyMenu(e); line(m, 0xFFFF, L"Go back to an earlier layout (none that differs yet)", false, true); } else sub(m, e, L"Go back to an earlier layout");
     line(m, M_QUIT, L"Put my normal desktop back"); line(m, M_REMOVE, L"Remove Stowaway...");
     doMenu(track(m, p), p);
 }
@@ -1093,7 +1147,7 @@ static void boxMenu(Box& b, POINT p) {
     for (auto x : L.boxes) if (x != &b && x->kind != 'O' && !(b.tab && x->tab == b.tab)) { line(j, B_JOIN + x->id, menuText(x->title).c_str()); others++; }
     if (others) sub(m, j, L"Join with"); else DestroyMenu(j);
     if (b.tab) line(m, B_SPLIT, L"Split off (a box of its own again)");
-    line(m, B_REMOVE, b.kind == 'R' ? L"This box can't be removed: it holds what no other box does" : b.kind == 'F' ? L"Remove this box (the folder stays)" : starts(b.role, L"tag:") ? L"Remove this box (its games go back to Games)" : L"Remove this box (its icons go to Everything else)", false, b.kind == 'R');
+    line(m, B_REMOVE, b.kind == 'R' ? L"This box can't be removed: it holds what no other box does" : b.kind == 'F' ? L"Remove this box (the folder stays)" : starts(b.role, L"tag:") ? (b.role.find('|') != Str::npos ? L"Remove this box (its games go back to their other boxes)" : L"Remove this box (its games go back to Games)") : L"Remove this box (its icons go to Everything else)", false, b.kind == 'R');
     line(m, 0, L""); commonMenu(all); sub(m, all, L"All boxes"); line(m, M_NEW, L"New box"); line(m, M_HIDE, L"Hide the boxes");
     int k = track(m, p); Box* x = L.byId(id);
     if (!x || !k) return;
@@ -1456,7 +1510,7 @@ static void keyWindow() {
 
 // ---- the window for the user's own rules
 
-static HWND rulesWnd; static int rulesDpi = 96; static std::vector<int> ruleBoxes; static Rule draft; static HWND R_kind, R_text, R_box, R_says, R_will, R_list;
+static int rulesDpi = 96; static std::vector<int> ruleBoxes; static Rule draft; static HWND R_kind, R_text, R_box, R_says, R_will, R_list;
 static int U(double v) { return (int)(v * rulesDpi / 96 + .5); }
 enum { RW_KIND = 20, RW_TEXT, RW_BOX, RW_ON, RW_WILL, RW_LIST, RW_UP, RW_OFF };
 static Str ruleText(const Rule& r) {
@@ -1518,6 +1572,69 @@ static void rulesWindow() {
     ShowWindow(rulesWnd, SW_SHOW); SetForegroundWindow(rulesWnd); SetFocus(R_text);
 }
 
+// ---- the window for a box with two kinds of game at once
+
+static int mixDpi = 96; static Strs mixA, mixB; static HWND X_a, X_b, X_says; enum { XW_A = 20, XW_B, XW_SAYS, XW_MAKE };
+static int V(double v) { return (int)(v * mixDpi / 96 + .5); }
+static Strs kindsWith(const Str& first, std::vector<int>& counts) { // the kinds my games have, or the ones that go together with the first
+    Strs names; counts.clear(); auto add = [&](const Str& t) { for (size_t k = 0; k < names.size(); k++) if (names[k] == t) { counts[k]++; return; } names.push_back(t); counts.push_back(1); };
+    for (auto b : L.boxes) if (b->kind != 'F') for (auto& i : b->items) if (i.here && !i.dead && (first.empty() || kindFits(first, i.tags))) for (auto& t : i.tags) if (!same(t, first)) add(t);
+    std::vector<size_t> o(names.size()); for (size_t k = 0; k < o.size(); k++) o[k] = k; auto& f = featureNames(); auto place = [&](const Str& t) { return std::find(f.begin(), f.end(), t) - f.begin(); };
+    std::sort(o.begin(), o.end(), [&](size_t a, size_t b) { auto p = place(names[a]), q = place(names[b]); return p != q ? p < q : StrCmpLogicalW(names[a].c_str(), names[b].c_str()) < 0; });
+    Strs v; std::vector<int> c; for (size_t k : o) { v.push_back(names[k]); c.push_back(counts[k]); } counts = c; return v;
+}
+static Str mixPick(HWND c, const Strs& v) { int n = (int)SendMessageW(c, CB_GETCURSEL, 0, 0); return n >= 0 && n < (int)v.size() ? v[n] : L""; }
+static void mixFill(HWND c, Strs& v, const Str& first, const Str& want) {
+    std::vector<int> n; v = kindsWith(first, n); SendMessageW(c, CB_RESETCONTENT, 0, 0); int at = 0;
+    for (size_t k = 0; k < v.size(); k++) { SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)(v[k] + L"   (" + num(n[k]) + L")").c_str()); if (v[k] == want) at = (int)k; } SendMessageW(c, CB_SETCURSEL, at, 0);
+}
+static void mixSays() {
+    Str a = mixPick(X_a, mixA), b = mixPick(X_b, mixB), s; bool have = L.byRole(L"tag:" + a + L"|" + b) || L.byRole(L"tag:" + b + L"|" + a), ready = !a.empty() && !b.empty() && !have;
+    if (a.empty()) s = scanning ? L"Still looking through your games. Try again in a moment." : L"Steam's notes on your games couldn't be read, so their kinds aren't known.";
+    else if (b.empty()) s = L"None of these games is of a second kind.";
+    else if (have) s = L"You have a box for these two already.";
+    else {
+        Moves m = wouldTake(L, a + L"|" + b); std::vector<std::pair<Str, int>> from; for (auto& f : m.from) { bool in = false; for (auto& x : from) if (x.first == f) { x.second++; in = true; } if (!in) from.push_back({f, 1}); }
+        s = m.names.empty() ? L"No game moves there now." : num((long long)m.names.size()) + (m.names.size() == 1 ? L" game moves there, from " : L" games move there, from "); for (size_t k = 0; k < from.size(); k++) s += (k ? k + 1 == from.size() ? L" and " : L", " : L"") + from[k].first + L" (" + num(from[k].second) + L")"; if (!m.names.empty()) s += L".";
+        if (m.byHand) s += L" " + num(m.byHand) + (m.byHand == 1 ? L" more stays: you put it where it is yourself." : L" more stay: you put them where they are yourself.");
+    }
+    SetWindowTextW(X_says, s.c_str()); EnableWindow(GetDlgItem(mixWnd, XW_MAKE), ready);
+}
+static LRESULT CALLBACK mixProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_CTLCOLORSTATIC: SetBkMode((HDC)w, TRANSPARENT); return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+    case WM_COMMAND: {
+        int id = LOWORD(w), what = HIWORD(w);
+        if (id == IDCANCEL) { DestroyWindow(h); return 0; }
+        if (id == XW_A && what == CBN_SELCHANGE) { mixFill(X_b, mixB, mixPick(X_a, mixA), mixPick(X_b, mixB)); mixSays(); }
+        if (id == XW_B && what == CBN_SELCHANGE) mixSays();
+        if (id == XW_MAKE || id == IDOK) { mixSays(); if (!IsWindowEnabled(GetDlgItem(h, XW_MAKE))) return 0; Str t = mixPick(X_a, mixA) + L"|" + mixPick(X_b, mixB); DestroyWindow(h); setHidden(false); setKind(t, true, 0); }
+        return 0; }
+    case WM_ACTIVATE: if (LOWORD(w) && X_says) { Str a = mixPick(X_a, mixA), b = mixPick(X_b, mixB); mixFill(X_a, mixA, L"", a); mixFill(X_b, mixB, mixPick(X_a, mixA), b); mixSays(); } break;
+    case WM_CLOSE: DestroyWindow(h); return 0;
+    case WM_DESTROY: mixWnd = X_says = nullptr; return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+static void mixWindow(int from) {
+    if (mixWnd) { SetForegroundWindow(mixWnd); return; }
+    Box* in = L.byId(from); Str first = in && starts(in->role, L"tag:") && in->role.find('|') == Str::npos ? in->role.substr(4) : L"Online co-op";
+    putBack(false);
+    POINT p; GetCursorPos(&p); const Mon& at = mons[monAt(p)]; mixDpi = at.dpi;
+    RECT r = {0, 0, V(420), V(236)}; DWORD style = WS_CAPTION | WS_SYSMENU | WS_POPUP; AdjustWindowRectExForDpi(&r, style, FALSE, 0, mixDpi); int w = r.right - r.left, h = r.bottom - r.top;
+    X_says = nullptr; mixWnd = CreateWindowExW(0, L"StowawayMix", L"A box for two kinds at once", style, (at.work.left + at.work.right - w) / 2, (at.work.top + at.work.bottom - h) / 2, w, h, nullptr, nullptr, inst, nullptr);
+    if (!mixWnd) return;
+    auto make = [&](const wchar_t* c, const wchar_t* t, DWORD s, int id, int x, int y, int w_, int h_) { HWND k = CreateWindowExW(0, c, t, WS_CHILD | WS_VISIBLE | s, V(x), V(y), V(w_), V(h_), mixWnd, (HMENU)(INT_PTR)id, inst, nullptr); SendMessageW(k, WM_SETFONT, (WPARAM)fontOf(V(12), FW_NORMAL), FALSE); return k; };
+    make(L"STATIC", L"Games that fit both go in this box. It comes before a box for only one of the two, and each game still shows once.", 0, 0, 16, 12, 388, 34);
+    X_a = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, XW_A, 16, 56, 388, 400);
+    make(L"STATIC", L"and", 0, 0, 16, 87, 60, 18);
+    X_b = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, XW_B, 16, 108, 388, 400);
+    HWND says = make(L"STATIC", L"", SS_NOPREFIX, XW_SAYS, 16, 144, 388, 50);
+    make(L"BUTTON", L"Make the box", BS_DEFPUSHBUTTON | WS_TABSTOP, XW_MAKE, 184, 196, 110, 28); make(L"BUTTON", L"Close", WS_TABSTOP, IDCANCEL, 304, 196, 100, 28);
+    X_says = says; mixFill(X_a, mixA, L"", first); mixFill(X_b, mixB, mixPick(X_a, mixA), L"Full controller support"); mixSays();
+    ShowWindow(mixWnd, SW_SHOW); SetForegroundWindow(mixWnd); SetFocus(X_a);
+}
+
 // ---- a report the user can read and pass on; nothing leaves the PC by itself
 
 static void report() {
@@ -1545,11 +1662,40 @@ static void report() {
 
 // ---- the window nobody sees
 
+static bool marked() { return L.news && newer(L.newest, VERSION); } // there is a newer version
+static HICON trayIcon(int px, bool mark) {
+    HICON i = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, 0); if (!mark || !i) return i;
+    Canvas c(px, px); if (!c.px) return i;
+    memset(c.px, 0, (size_t)px * px * 4); DrawIconEx(c.dc, 0, 0, i, px, px, 0, nullptr, DI_NORMAL); GdiFlush();
+    int d = std::max(6, px / 2), e = std::max(1, px / 16); RECT dot = {px - d, 0, px, d}, edge = {px - d - e, -e, px + e, d + e}; // a dot in the corner, with an edge so it stands out from what is behind it
+    c.round(edge, (edge.right - edge.left) / 2.0, 0x202020, 255); c.round(dot, d / 2.0, 0xFFB020, 255);
+    for (int n = 0; n < px * px; n++) { uint32_t x = c.px[n], a = x >> 24; if (a && a < 255) c.px[n] = a << 24 | std::min(255u, (x >> 16 & 255) * 255 / a) << 16 | std::min(255u, (x >> 8 & 255) * 255 / a) << 8 | std::min(255u, (x & 255) * 255 / a); }
+    SelectObject(c.dc, c.old); std::vector<BYTE> none((size_t)((px + 15) / 16 * 2) * px); ICONINFO n = {TRUE, 0, 0, CreateBitmap(px, px, 1, 1, none.data()), c.bmp}; HICON o = CreateIconIndirect(&n); DeleteObject(n.hbmMask);
+    if (!o) return i;
+    DestroyIcon(i); return o;
+}
 static void addTray() {
     NOTIFYICONDATAW n = {}; n.cbSize = sizeof n; n.hWnd = mainWnd; n.uID = 1; n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; n.uCallbackMessage = WM_TRAY;
-    n.hIcon = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
-    wcscpy(n.szTip, L"Stowaway: click to hide or show the boxes"); if (!Shell_NotifyIconW(NIM_ADD, &n) && !Shell_NotifyIconW(NIM_MODIFY, &n)) SetTimer(mainWnd, T_TRAY, 3000, nullptr); // the taskbar is busy or not there yet
+    n.hIcon = trayIcon(GetSystemMetrics(SM_CXSMICON), marked());
+    wcscpy(n.szTip, marked() ? (L"Stowaway: version " + L.newest + L" is out").c_str() : L"Stowaway: click to hide or show the boxes"); if (!Shell_NotifyIconW(NIM_ADD, &n) && !Shell_NotifyIconW(NIM_MODIFY, &n)) SetTimer(mainWnd, T_TRAY, 3000, nullptr); // the taskbar is busy or not there yet
     if (n.hIcon) DestroyIcon(n.hIcon);
+}
+
+// ---- once a day: is there a newer version
+
+static bool asking;
+static void news(bool now) { // now: its time has come
+    KillTimer(mainWnd, T_NEWS); if (!L.news || asking || ending) return;
+    const int HOUR = 3600000; int h = (int)(nowSeconds() / 3600), since = h - L.newsAt;
+    if (since >= 0 && since < 24) { SetTimer(mainWnd, T_NEWS, std::min(24 - since, 6) * HOUR, nullptr); return; }
+    QUERY_USER_NOTIFICATION_STATE s = QUNS_ACCEPTS_NOTIFICATIONS; if (now) SHQueryUserNotificationState(&s);
+    if (!now || s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN) { SetTimer(mainWnd, T_NEWS, HOUR / 12, nullptr); return; } // not right at the start, nor while a game fills the screen
+    asking = startJob(JobNews, L"", {}, 64, {}, 2, 120000, [HOUR](Running& r) {
+        asking = false; Strs f = split(Str((wchar_t*)((BYTE*)r.job + r.job->outOff), r.job->outLen), '\t');
+        if (f[0] != L"ok") { SetTimer(mainWnd, T_NEWS, 2 * HOUR, nullptr); return; } // no connection: later
+        Str was = marked() ? L.newest : L""; L.newest = f.size() > 1 ? f[1] : L""; L.newsAt = (int)(nowSeconds() / 3600); changed(); if (was != (marked() ? L.newest : L"")) addTray(); news(false);
+    }) != 0;
+    if (!asking) SetTimer(mainWnd, T_NEWS, 2 * HOUR, nullptr);
 }
 #ifdef STOWAWAY_TEST
 static Str traced;
@@ -1565,6 +1711,7 @@ static void dump() {
         Grid g = gridOf(*b); auto list = shown(*b);
         for (size_t n = 0; n < b->items.size(); n++) { auto& i = b->items[n]; int k = (int)(std::find(list.begin(), list.end(), (int)n) - list.begin()); RECT c = i.here ? cellOf(*b, g, k) : RECT{}; o += L"item\t" + num(b->id) + L"\t" + i.kind + L"\t" + i.id + L"\t" + labelOf(i) + L"\t" + num(i.here) + L"\t" + num(i.hand) + L"\t" + num(i.dead) + L"\t" + num(i.w) + L"\t" + num(b->rc.left + (c.left + c.right) / 2) + L"\t" + num(b->rc.top + c.top + g.ch / 3) + L"\t"; unsigned sum = 0; for (uint32_t x : i.px) sum = sum * 31 + x; o += num(sum) + L"\t" + num(i.used) + L"\t" + num(i.h) + L"\t" + num(i.last) + L"\n"; }
     }
+    o += L"news\t" + num(marked()) + L"\t" + L.newest + L"\t" + num(asking) + L"\n"; { o += L"icon\t"; HICON i = trayIcon(32, marked()); Canvas c(32, 32); if (c.px) { c.round({0, 0, 32, 32}, 0, 0x303030, 255); DrawIconEx(c.dc, 0, 0, i, 32, 32, 0, nullptr, DI_NORMAL); GdiFlush(); for (int k = 0; k < 1024; k++) { wchar_t t[8]; swprintf(t, 8, L"%06x", c.px[k] & 0xFFFFFF); o += t; } } DestroyIcon(i); o += L"\n"; }
     o += L"dice\t" + (diceItem() ? labelOf(*diceItem()) : L"") + L"\n"; o += L"typed\t" + typed + L"\t" + (typed.empty() ? L"" : [] { Str s; for (auto i : hits()) s += labelOf(*i) + L"|"; return s; }()) + L"\n"; for (auto& r : L.rules) o += L"rule\t" + ruleText(r) + L"\n";
     saveText(homeDir() + L"\\state.txt", o + traced + L"end\n"); traced.clear();
 }
@@ -1597,6 +1744,7 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == T_ICONS) askIcons();
         if (w == T_TRAY) addTray();
         if (w == T_PLAYED) played();
+        if (w == T_NEWS) news(true);
         if (w == T_FOLD) { readFolderBoxes(); for (auto b : L.boxes) if (b->kind == 'F') paint(*b); askIcons(); }
         if (w == T_EARLY && !counted) { early = counted = true; for (auto b : L.boxes) if (!b->mon.empty()) early = false; arrange(); }
         if (w == T_UP && called && !oursOnTop(GetForegroundWindow())) putBack(false);
@@ -1627,6 +1775,7 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == 999) { counted = false; auto o = windows(); Str t = featureNames()[l]; tagBox(L, t, !L.byRole(L"tag:" + t)); closeGone(o); scan(true); }
         else if (w == 996) { if (Box* b = L.byRole(L"programs")) b->byUse = true; }
         else if (w == 995) { if (Box* b = L.byRole(L"programs")) { b->byUse = false; for (auto& i : b->items) i.used = 0; std::stable_sort(b->items.begin(), b->items.end(), [](const Item& a, const Item& c) { return StrCmpLogicalW(labelOf(a).c_str(), labelOf(c).c_str()) < 0; }); arrange(); } }
+        else if (w == 994) { L.newsAt = (int)(nowSeconds() / 3600) - (int)l; news(true); }
         else if (w == 997) { SetTimer(h, T_SHOP, 1, nullptr); }
         else if (w == 998) newBox({}, 'F', L"C:\\FakeSteam\\steamapps\\common");
         else if (w) doMenu((int)w, {}); else dump();
@@ -1653,6 +1802,7 @@ static int boxes() {
     c.lpfnWndProc = findProc; c.lpszClassName = L"StowawayFind"; RegisterClassW(&c);
     c.lpfnWndProc = diceProc; c.lpszClassName = L"StowawayDice"; c.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassW(&c);
     c.lpfnWndProc = rulesProc; c.lpszClassName = L"StowawayRules"; c.hCursor = LoadCursor(nullptr, IDC_ARROW); c.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); RegisterClassW(&c);
+    c.lpfnWndProc = mixProc; c.lpszClassName = L"StowawayMix"; RegisterClassW(&c);
     c.lpfnWndProc = keyProc; c.lpszClassName = L"StowawayKey"; c.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); RegisterClassW(&c);
     mainWnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"StowawayMain", L"Stowaway", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
     // The guard: if this process ends without saying goodbye, Windows' own icons come back.
@@ -1673,10 +1823,10 @@ static int boxes() {
     const wchar_t un[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
     RegOpenKeyExW(HKEY_LOCAL_MACHINE, un, 0, KEY_NOTIFY | KEY_WOW64_64KEY, &regKeys[0]); RegOpenKeyExW(HKEY_LOCAL_MACHINE, un, 0, KEY_NOTIFY | KEY_WOW64_32KEY, &regKeys[1]); RegOpenKeyExW(HKEY_CURRENT_USER, un, 0, KEY_NOTIFY, &regKeys[2]);
     for (int i = 0; i < REGALL; i++) { regEvents[i] = CreateEventW(nullptr, FALSE, FALSE, nullptr); if (regKeys[i]) watchReg(i); }
-    watchPlayed();
+    watchPlayed(); news(false);
 
     for (;;) {
-        MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) quit(true); if (rulesWnd && IsDialogMessageW(rulesWnd, &m)) continue; TranslateMessage(&m); DispatchMessageW(&m); }
+        MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) quit(true); if ((rulesWnd && IsDialogMessageW(rulesWnd, &m)) || (mixWnd && IsDialogMessageW(mixWnd, &m))) continue; TranslateMessage(&m); DispatchMessageW(&m); }
         if (mouseBusy) { mouseBusy = false; if (!handsOn()) Sleep(12); } // a fast mouse sends thousands of times a second; take them in one go
         std::vector<HANDLE> hs(regEvents, regEvents + REGALL); DWORD wait = INFINITE; ULONGLONG now = GetTickCount64();
         for (auto& j : jobs) { hs.push_back(j.proc); if (j.limit) { if (now >= j.limit) { TerminateProcess(j.proc, 9); j.limit = 0; } else wait = std::min<DWORD>(wait, (DWORD)(j.limit - now)); } }
