@@ -1,4 +1,4 @@
 #pragma once
-#define VERSION L"0.4.2"
-#define VERSION_A "0.4.2"
-#define VERSION_N 0,4,2,0
+#define VERSION L"0.5.0"
+#define VERSION_A "0.5.0"
+#define VERSION_N 0,5,0,0
