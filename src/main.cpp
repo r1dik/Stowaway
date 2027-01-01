@@ -1331,14 +1331,13 @@ static LRESULT CALLBACK boxProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0}; TrackMouseEvent(&t); // each time: sizing and dragging can make Windows forget it
         if (!b->over) { b->over = true; paint(*b); if (closed(*b)) SetTimer(h, T_OPEN, 180, nullptr); }
-        KillTimer(h, T_SHUT);
         int hot = itemAt(*b, p), part = partAt(*b, p);
         if (hot != b->hot || part != b->hotPart) { b->hot = hot; b->hotPart = part; paint(*b); }
         return 0; }
     case WM_MOUSELEAVE: b->over = false; b->hot = -1; b->hotPart = 0; byUse(); paint(*b); KillTimer(h, T_OPEN); if (b->open) SetTimer(h, T_SHUT, 350, nullptr); return 0;
     case WM_TIMER:
         KillTimer(h, w);
-        if (w == T_OPEN && b->over && !grab.down) openRolled(*b, true);
+        if (w == T_OPEN && b->over && !grab.down) { openRolled(*b, true); SetTimer(h, T_SHUT, 400, nullptr); } // looks by itself whether the mouse is still there: Windows doesn't always say that it left
         if (w == T_SHUT) { POINT q; GetCursorPos(&q); if (drag.on || typing.wnd || PtInRect(&b->rc, q) || !asked.empty()) SetTimer(h, T_SHUT, 400, nullptr); else openRolled(*b, false); }
         return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
