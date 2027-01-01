@@ -424,6 +424,9 @@ static int asks(const Str& exe) { // what the first question looks like
 
 static BOOL CALLBACK boxWindow(HWND h, LPARAM l) { wchar_t c[20], t[80]; GetClassNameW(h, c, 20); if (!wcscmp(c, L"StowawayBox") && IsWindowVisible(h)) { RECT r; GetWindowRect(h, &r); GetWindowTextW(h, t, 80); ((Strs*)l)->push_back(Str(t) + L" " + num(r.left) + L"," + num(r.top) + L" " + num(r.right - r.left) + L"x" + num(r.bottom - r.top)); } return TRUE; }
 static Strs boxesNow() { Strs v; EnumWindows(boxWindow, (LPARAM)&v); std::sort(v.begin(), v.end()); return v; }
+static void clear_() { // as if it had never been here
+    PostMessageW(app(), WM_STOP, 0, 0); Sleep(2000); endAll(L"Stowaway.exe"); startWithWindows(false); DeleteFileW(installedExe().c_str()); RemoveDirectoryW(dirName(installedExe()).c_str()); WIN32_FIND_DATAW d; HANDLE f = FindFirstFileW((homeDir() + L"\\layout*.txt").c_str(), &d); if (f != INVALID_HANDLE_VALUE) { do DeleteFileW((homeDir() + L"\\" + d.cFileName).c_str()); while (FindNextFileW(f, &d)); FindClose(f); } showDesktopIcons(true); Sleep(500);
+}
 static int old(const Str& dir) { // the versions as they were handed over, one updated to the next
     Strs before; std::string t; const wchar_t* exes[] = {L"\\old1.exe", L"\\old2.exe", L"\\Stowaway.exe"};
     for (int n = 0; n < 3; n++) {
@@ -436,12 +439,22 @@ static int old(const Str& dir) { // the versions as they were handed over, one u
         before = b;
     }
     readFile(homeDir() + L"\\layout.txt", t); Layout l; check(readLayout(wide(t), l) && l.byRole(L"games") && l.byRole(L"programs")->rolled && l.key == KEY_FIRST, "and its settings came along");
-    PostMessageW(app(), WM_STOP, 0, 0); Sleep(2000); endAll(L"Stowaway.exe"); startWithWindows(false); DeleteFileW(installedExe().c_str()); RemoveDirectoryW(dirName(installedExe()).c_str()); WIN32_FIND_DATAW d; HANDLE f = FindFirstFileW((homeDir() + L"\\layout*.txt").c_str(), &d); if (f != INVALID_HANDLE_VALUE) { do DeleteFileW((homeDir() + L"\\" + d.cFileName).c_str()); while (FindNextFileW(f, &d)); FindClose(f); } showDesktopIcons(true); Sleep(500); return 0;
+    clear_(); return 0;
+}
+
+static int published(const Str& dir) { // after a release: the version before it finds the new one on the real page
+    DWORD was = 0, now = 0; start(dir + L"\\before.exe", L""); HWND d = dialog(L"Stowaway", 10); Sleep(700); SetForegroundWindow(d); tap(VK_RETURN);
+    for (int k = 0; k < 80 && !was; k++) { Sleep(250); if (app()) GetWindowThreadProcessId(app(), &was); } Sleep(9000); Strs before = boxesNow(); check(was && !before.empty(), "the version before is running");
+    for (int t = 0; was && t < 3 && (!now || now == was); t++) { // GitHub can be busy
+        for (int k = 0; k < 3 && dialog(L"Stowaway", 1); k++) { tap(VK_RETURN); Sleep(500); }
+        trayMenu({L"Check for updates"}); HWND h = dialog(L"Stowaway", 40); Sleep(600); shot(t ? L"99-real-page-again" : L"99-real-page"); if (!h) continue; tap(VK_RETURN);
+        for (int k = 0; k < 120 && (!now || now == was); k++) { Sleep(250); now = 0; if (app()) GetWindowThreadProcessId(app(), &now); } }
+    check(now && now != was, "it finds the new one on GitHub and updates"); Sleep(9000); std::string e, f; readFile(dir + L"\\published.exe", e, 64 << 20); readFile(installedExe(), f, 64 << 20); check(!e.empty() && e == f, "to exactly the file of the release"); check(boxesNow() == before, "every box is where it was"); shot(L"99-updated"); clear_(); return 0;
 }
 
 int main() {
     int n; LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n); if (n < 3) return 2;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); OleInitialize(nullptr); EnumWindows(awayWith, 0); Sleep(700); out = a[1]; Str s = a[2]; printf("== %s\n", utf8(s).c_str());
-    if (s == L"asks") asks(a[3]); if (s == L"old") old(a[3]); if (s == L"first") first(); if (s == L"hands") hands(); if (s == L"changes") changes(); if (s == L"trouble") trouble(); if (s == L"wallpaper") wallpaper(); if (s == L"lift") lift(); if (s == L"real") real(); if (s == L"menu") menu_(); if (s == L"hand") hand(); if (s == L"key") key_(); if (s == L"update") update(); if (s == L"soak") soak(); if (s == L"xbox") xbox(); if (s == L"find") find_(); if (s == L"tabs") tabs(); if (s == L"rules") rules_(); if (s == L"leave") leave(); if (s == L"idle") idle(a[3]);
+    if (s == L"asks") asks(a[3]); if (s == L"old") old(a[3]); if (s == L"published") published(a[3]); if (s == L"first") first(); if (s == L"hands") hands(); if (s == L"changes") changes(); if (s == L"trouble") trouble(); if (s == L"wallpaper") wallpaper(); if (s == L"lift") lift(); if (s == L"real") real(); if (s == L"menu") menu_(); if (s == L"hand") hand(); if (s == L"key") key_(); if (s == L"update") update(); if (s == L"soak") soak(); if (s == L"xbox") xbox(); if (s == L"find") find_(); if (s == L"tabs") tabs(); if (s == L"rules") rules_(); if (s == L"leave") leave(); if (s == L"idle") idle(a[3]);
     printf("%d checks, %d failed\n", all, bad); return bad != 0;
 }

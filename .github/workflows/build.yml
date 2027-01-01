@@ -1,9 +1,13 @@
+# Every push to main is built and tried out. When src/version.h holds a version that has no release yet, and
+# everything passes, it is published too. Nothing here runs for pull requests, and only the job "release" may write.
 name: Build
 on:
   push:
     branches: [main]
 permissions:
-  contents: write
+  contents: read
+concurrency:
+  group: build
 jobs:
   build:
     runs-on: windows-latest
@@ -13,12 +17,30 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    outputs:
+      new: ${{ steps.version.outputs.new }}
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.pack.outputs.sha }}
     steps:
-      # Only what is already on GitHub's machine is used: no outside actions, no packages.
+      # Only what is already on GitHub's machine is used, and GitHub's own way to pass files on. No packages.
       - name: Get the code
         run: |
           gh repo clone $env:GITHUB_REPOSITORY code -- --quiet
           cd code; git checkout --quiet $env:GITHUB_SHA
+      - name: Is this a new version
+        id: version
+        run: |
+          cd code
+          $v = [regex]::Match((Get-Content src/version.h -Raw), 'VERSION_A "([\d.]+)"').Groups[1].Value
+          if (!$v) { throw "no version in src/version.h" }
+          $out = @(gh release list --repo $env:GITHUB_REPOSITORY --limit 1000 --json tagName --jq '.[].tagName'); if ($LASTEXITCODE) { throw "the list of releases couldn't be read" }
+          $new = $out -notcontains "v$v"
+          if ($new) {
+            foreach ($o in $out) { if ([version]$o.TrimStart("v") -gt [version]$v) { throw "$o is out already, and $v is older" } }
+            if ((Get-Content whats-new.txt -TotalCount 1).Trim() -ne $v) { throw "whats-new.txt is not about $v yet" }
+          }
+          "version $v, new: $new"
+          "version=$v", "new=$("$new".ToLower())" | Add-Content $env:GITHUB_OUTPUT
       - name: Build
         id: build
         run: cd code; ./build.ps1
@@ -27,16 +49,76 @@ jobs:
       - name: Use it
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 45
+        env:
+          TOUR: ${{ steps.version.outputs.new == 'true' && 'whole' || '' }}
         run: |
           cd code
           powershell -NoProfile -ExecutionPolicy Bypass -File test\run.ps1
-      - name: Keep the results
-        if: always()
+      - name: Keep the pictures and the log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, GitHub's own
+        with:
+          name: results
+          path: code/results
+          if-no-files-found: ignore
+      - name: Pack what goes out
+        id: pack
+        if: steps.version.outputs.new == 'true'
         run: |
-          cd code
-          New-Item -ItemType Directory results -Force | Out-Null
-          "$env:GITHUB_SHA" | Set-Content results\commit.txt
-          Copy-Item out\Stowaway.exe results -ErrorAction SilentlyContinue
-          cd results; git init -q -b test-results; git add -A
-          git -c "user.name=github-actions[bot]" -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Results of $env:GITHUB_SHA"
-          git push -q -f "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git" test-results
+          New-Item -ItemType Directory pack | Out-Null
+          Copy-Item code\out\Stowaway.exe pack
+          Get-Content code\whats-new.txt | Select-Object -Skip 1 | Set-Content pack\notes.txt
+          $f = (Get-Item pack\Stowaway.exe).VersionInfo.FileVersion; if ($f -ne "${{ steps.version.outputs.version }}") { throw "the program says $f" }
+          "sha=$((Get-FileHash pack\Stowaway.exe).Hash.ToLower())" | Add-Content $env:GITHUB_OUTPUT
+      - name: Pass it on
+        if: steps.version.outputs.new == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, GitHub's own
+        with:
+          name: release
+          path: pack
+  release:
+    needs: build
+    if: needs.build.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+      SHA: ${{ needs.build.outputs.sha }}
+    steps:
+      - name: Publish it
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name release --dir pack
+          echo "$SHA  pack/Stowaway.exe" | sha256sum --check
+          if gh release list --limit 1000 --json tagName --jq '.[].tagName' | grep -qxF "v$VERSION"; then echo "v$VERSION is out already"; exit 1; fi
+          gh release create "v$VERSION" pack/Stowaway.exe --target "$GITHUB_SHA" --title "Stowaway $VERSION" --notes-file pack/notes.txt --latest
+          [ "$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name + " " + (.assets[] | select(.name == "Stowaway.exe") | .digest)')" = "v$VERSION sha256:$SHA" ]
+  after:
+    needs: [build, release]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TOUR: published
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: The version before finds it
+        run: |
+          gh repo clone $env:GITHUB_REPOSITORY code -- --quiet
+          cd code; git checkout --quiet $env:GITHUB_SHA; ./build.ps1
+          gh release download "v${{ needs.build.outputs.version }}" --repo $env:GITHUB_REPOSITORY --pattern Stowaway.exe --output out\published.exe
+          powershell -NoProfile -ExecutionPolicy Bypass -File test\run.ps1
+          exit $LASTEXITCODE
+      - name: Keep the pictures and the log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, GitHub's own
+        with:
+          name: results-after
+          path: code/results
+          if-no-files-found: ignore

@@ -22,4 +22,8 @@ The layout is kept in `%LOCALAPPDATA%\Stowaway\layout.txt`, with a copy for each
 
 ## Building and testing
 
-`build.ps1` on Windows with Visual Studio's compiler, or `build-mingw.sh` on Linux for a quick try. `test\run.ps1` uses the program with a real mouse on a real desktop: only run it on a machine made for it, since it makes up games and changes the wallpaper. GitHub does both on every push and leaves pictures and a log on the branch `test-results`.
+`build.ps1` on Windows with Visual Studio's compiler, or `build-mingw.sh` on Linux for a quick try. `test\run.ps1` uses the program with a real mouse on a real desktop: only run it on a machine made for it, since it makes up games and changes the wallpaper. GitHub does both on every push to main and keeps the pictures and the log with the run.
+
+## Releasing
+
+Raise the version in `src/version.h` and put it, with what changed, in `whats-new.txt`. After the push GitHub runs the whole tour, and when all of it passes it publishes the release and lets the version before update itself to it. A version that is out already is never published again, and nothing runs for pull requests.

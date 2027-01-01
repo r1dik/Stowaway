@@ -11,15 +11,18 @@ $before = Everything
 $env:STOWAWAY_RELEASES = "http://127.0.0.1:18080/latest"   # never the real page
 Copy-Item "$root\out\StowawayTest.exe" "$r\Stowaway.exe"
 $bad = 0
-$steps = Get-Content "$PSScriptRoot\steps.txt"   # which parts of the tour to run; all of them before a version goes out
+# Which parts of the tour to run: the ones in steps.txt, all of them for a new version, or the one that comes after a release.
+$all = "asks old first xbox real hands menu hand key update find tabs rules soak changes trouble lift wallpaper leave idle".Split()
+$steps = @(switch ($env:TOUR) { "whole" { $all } "published" { "published" } default { Get-Content "$PSScriptRoot\steps.txt" } })
 if ($steps -contains "asks") { & "$root\out\drive.exe" $r asks "$root\out\Stowaway.exe" 2>&1 | Say; $bad += $LASTEXITCODE }
-if ($steps -contains "old") { # the last two released versions, built again from their own code
-  Set-Location $root; $n = 0; $v = @(git tag -l "v*" --sort=version:refname | Select-Object -Last 2); if (!$v) { $v = @("42dda21") }; foreach ($c in $v) { # 42dda21 is 0.4.1, from before there were releases
+if ($steps -contains "old" -or $steps -contains "published") { # the last two released versions before this one, built again from their own code
+  Set-Location $root; $mine = "v" + [regex]::Match((Get-Content src\version.h -Raw), 'VERSION_A "([\d.]+)"').Groups[1].Value
+  $n = 0; $v = @(git tag -l "v*" --sort=version:refname | Where-Object { $_ -ne $mine } | Select-Object -Last 2); if (!$v) { $v = @("42dda21") }; foreach ($c in $v) { # 42dda21 is 0.4.1, from before there were releases
     $n++; & git cat-file -e "$c^{commit}" 2>$null; if ($LASTEXITCODE) { continue }
     & git worktree add -q "$root\out\w$n" $c 2>&1 | Out-Null; $b = "$root\out\w$n\build.ps1"; (Get-Content $b -Raw) -replace '(?m)^Run cl .*(DSTOWAWAY_TEST|/Od).*$', '' | Set-Content $b
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $b 2>&1 | Out-Null; Copy-Item "$root\out\w$n\out\Stowaway.exe" "$root\out\old$n.exe" -ErrorAction SilentlyContinue }
-  & "$root\out\drive.exe" $r old "$root\out" 2>&1 | Say; $bad += $LASTEXITCODE }
-foreach ($s in $steps | Where-Object { $_ -notin "asks", "old", "idle" }) { & "$root\out\drive.exe" $r $s 2>&1 | Say; $bad += $LASTEXITCODE }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $b 2>&1 | Out-Null; Copy-Item "$root\out\w$n\out\Stowaway.exe" "$root\out\old$n.exe" -ErrorAction SilentlyContinue; Copy-Item "$root\out\old$n.exe" "$root\out\before.exe" -ErrorAction SilentlyContinue }
+  foreach ($s in "old", "published") { if ($steps -contains $s) { & "$root\out\drive.exe" $r $s "$root\out" 2>&1 | Say; $bad += $LASTEXITCODE } } }
+foreach ($s in $steps | Where-Object { $_ -notin "asks", "old", "published", "idle" }) { & "$root\out\drive.exe" $r $s 2>&1 | Say; $bad += $LASTEXITCODE }
 $after = Everything
 if (Compare-Object $before $after) { "FAILED  the desktop's files are not the same as before" | Say; Compare-Object $before $after | Out-String | Say; $bad++ } else { "ok      every file on the desktop is exactly as it was before" | Say }
 if ($steps -contains "idle") { & "$root\out\drive.exe" $r idle "$root\out\Stowaway.exe" 2>&1 | Say; $bad += $LASTEXITCODE }
