@@ -12,7 +12,7 @@ $env:STOWAWAY_RELEASES = "http://127.0.0.1:18080/latest"   # never the real page
 Copy-Item "$root\out\StowawayTest.exe" "$r\Stowaway.exe"
 $bad = 0
 # Which parts of the tour to run: the ones in steps.txt, all of them for a new version, or the one that comes after a release.
-$all = "asks old first xbox real hands menu hand key update find tabs rules played soak changes trouble lift wallpaper leave idle".Split()
+$all = "asks old first xbox real hands menu hand key update find tabs rules played dice space soak changes trouble lift wallpaper leave idle".Split()
 $steps = @(switch ($env:TOUR) { "whole" { $all } "published" { "published" } default { Get-Content "$PSScriptRoot\steps.txt" } })
 if ($steps -contains "asks") { & "$root\out\drive.exe" $r asks "$root\out\Stowaway.exe" 2>&1 | Say; $bad += $LASTEXITCODE }
 if ($steps -contains "old" -or $steps -contains "published") { # the last two released versions before this one, built again from their own code

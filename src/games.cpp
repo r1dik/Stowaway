@@ -2,6 +2,7 @@
 // It reads those lists and file names. It never opens a game's program, running or not.
 #include "common.h"
 #include <appmodel.h>
+#include <time.h>
 #include <algorithm>
 
 Strs steamValues(const std::string& t, const char* key) { // the "name" "value" pairs of Steam's text files
@@ -59,6 +60,11 @@ Strs xboxFolders() {
 }
 
 long long nowSeconds() { FILETIME f; GetSystemTimeAsFileTime(&f); return (long long)((((ULONGLONG)f.dwHighDateTime << 32 | f.dwLowDateTime) - 116444736000000000ull) / 10000000); }
+Str agoText(long long at, long long now) { // counted in days of the calendar
+    auto day = [](long long t) { tm x = {}; __time64_t v = t; return _localtime64_s(&x, &v) ? t / 86400 : _mkgmtime64(&x) / 86400; };
+    long long d = day(now) - day(at); if (d <= 0) return L"today"; if (d == 1) return L"yesterday";
+    return d < 60 ? num(d) + L" days ago" : d < 730 ? num(d / 30) + L" months ago" : num(d / 365) + L" years ago";
+}
 static long long when(long long t) { return t > 1000000000 && t <= nowSeconds() + 86400 ? t : 0; } // anything else is no time at which a game was played
 
 // Steam keeps a file for each account with, among much else, a block for each game: "730" { "LastPlayed" "1700000000" ... }
@@ -227,7 +233,7 @@ std::vector<Found> findGames(const Strs& startMenu, const std::vector<Found>& kn
             Str d = apps + L"\\common\\" + dir[0];
             if (!isDir(d)) continue; // still waiting to be downloaded
             Strs at = steamValues(t, "LastPlayed"); long long last = at.empty() ? 0 : when(_wtoi64(at[0].c_str()));
-            add({L"steam:" + id[0], L"steam", name[0], L"steam://rungameid/" + id[0], L"", d, {}, {}, last}, [&] {
+            add({L"steam:" + id[0], L"steam", name[0], L"steam://rungameid/" + id[0], L"", d, {}, {}, last, size.empty() ? 0 : std::max(0LL, _wtoi64(size[0].c_str()))}, [&] {
                 Str key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App " + id[0], p = regText(HKEY_LOCAL_MACHINE, key.c_str(), L"DisplayIcon");
                 if (p.size() > 2 && p[0] == '"') p = p.substr(1, p.find('"', 1) - 1);
                 return isFile(p) ? p : pickExe(name[0], d);

@@ -1,2 +1,4 @@
 first
-played
+dice
+space
+tabs

@@ -506,8 +506,11 @@ static Grid gridOf(const Box& b) {
 static RECT cellOf(const Box& b, const Grid& g, int n) { int x = g.x0 + n % g.cols * g.cw, y = g.y0 + n / g.cols * g.ch - b.scroll; return {x, y, x + g.cw, y + g.ch}; }
 static bool closed(const Box& b) { return b.rolled && !b.open; }
 
+static std::vector<int> playable(const Box& b) { std::vector<int> v; if (b.kind != 'F' && b.kind != 'O') for (size_t n = 0; n < b.items.size(); n++) if (b.items[n].here && !b.items[n].dead && !b.items[n].play.empty()) v.push_back((int)n); return v; }
+static bool hasDice(const Box& b) { return playable(b).size() > 1; } // something to choose from
+static int buttons(const Box& b) { return hasDice(b) ? 77 : 56; } // what the bar keeps free for them
 static std::vector<RECT> tabRects(const Box& b, const std::vector<Box*>& all) { // where the names stand in the bar, each as wide as it needs if that fits
-    std::vector<int> want; int sum = 0, right = b.rc.right - b.rc.left - D(b, 56), left = D(b, 6), room = std::max(right - left, D(b, 40));
+    std::vector<int> want; int sum = 0, keep = 56; for (auto x : all) keep = std::max(keep, buttons(*x)); int right = b.rc.right - b.rc.left - D(b, keep), left = D(b, 6), room = std::max(right - left, D(b, 40));
     HDC dc = GetDC(nullptr); HGDIOBJ o = SelectObject(dc, fontOf(D(b, 13), FW_SEMIBOLD));
     for (auto x : all) { SIZE s = {}; GetTextExtentPoint32W(dc, x->title.c_str(), (int)x->title.size(), &s); want.push_back(s.cx + D(b, 26)); sum += want.back(); }
     SelectObject(dc, o); ReleaseDC(nullptr, dc);
@@ -560,7 +563,11 @@ static void paint(Box& b) {
             for (int k = 0; k < 3; k++) { int x = w - D(b, 25) + k * D(b, 5); c.round({x, m - D(b, 1), x + D(b, 3), m - D(b, 1) + D(b, 3)}, D(b, 3) / 2.0, 0xFFFFFF, b.hotPart == 1 ? 255 : 150); }
             int x = w - D(b, 46), s = D(b, 4); // an arrow: down to unroll, up to roll up
             for (int k = -s; k <= s; k++) { int y = m + (b.rolled ? s / 2 - abs(k) : abs(k) - s / 2); for (int j = 0; j < std::max(2, D(b, 1.6)); j++) c.blend(x + k, y + j, 0xFFFFFF, b.hotPart == 2 ? 255 : 150); }
-            right = w - D(b, 56);
+            if (hasDice(b)) { // a dice: picks a game
+                int s = D(b, 13), a = b.hotPart == 4 ? 255 : 150, l = w - D(b, 67) - s / 2, t = m - s / 2, p = std::max(2, D(b, 2.6)); c.round({l, t, l + s, t + s}, D(b, 3), 0xFFFFFF, a);
+                for (int k = 0; k < 5; k++) { int x = k == 4 ? l + (s - p) / 2 : k & 1 ? l + s - p - D(b, 2) : l + D(b, 2), y = k == 4 ? t + (s - p) / 2 : k & 2 ? t + s - p - D(b, 2) : t + D(b, 2); c.round({x, y, x + p, y + p}, p / 2.0, 0x12151C, 255); }
+            }
+            right = w - D(b, buttons(b));
         } else if (closed(b) && !list.empty()) {
             c.text(num((long long)list.size()), {w - D(b, 50), 0, w - D(b, 12), g.title}, fontOf(D(b, 11), FW_NORMAL), DT_RIGHT | DT_VCENTER | DT_SINGLELINE, 0xFFFFFF, 130, false, all);
             right = w - D(b, 40);
@@ -1000,9 +1007,9 @@ static void quit(bool normal) {
     ExitProcess(0);
 }
 
-enum { M_HIDE = 1, M_NEW, M_FOLDER, M_ONE, M_SPLIT, M_NOGAMES, M_BACK, M_SORT, M_LOCK, M_SINGLE, M_START, M_ABOUT, M_QUIT, M_REMOVE, M_REPORT, M_KEY, M_UPDATE, M_JOIN, M_RULES, M_ICON = 30, M_SEE = 40, B_NAME = 60, B_ROLL, B_KEEP, B_SORT, B_FIT, B_REMOVE, B_OPEN, B_USE, B_SPLIT, B_RECENT, B_COLOR = 80, M_KIND = 200, M_KINDS = 300, B_JOIN = 1000 };
+enum { M_HIDE = 1, M_NEW, M_FOLDER, M_ONE, M_SPLIT, M_NOGAMES, M_BACK, M_SORT, M_LOCK, M_SINGLE, M_START, M_ABOUT, M_QUIT, M_REMOVE, M_REPORT, M_KEY, M_UPDATE, M_JOIN, M_RULES, M_SPACE, M_ICON = 30, M_SEE = 40, B_NAME = 60, B_ROLL, B_KEEP, B_SORT, B_FIT, B_REMOVE, B_OPEN, B_USE, B_SPLIT, B_RECENT, B_COLOR = 80, M_KIND = 200, M_KINDS = 300, B_JOIN = 1000 };
 static const int iconSizes[] = {32, 48, 64, 96}, sees[] = {25, 45, 62, 80, 100};
-static bool updating; static void report(); static void keyWindow(); static void rulesWindow();
+static bool updating, spacing; static void report(); static void keyWindow(); static void rulesWindow();
 static void doMenu(int c, POINT p, int from = 0) { // from: the box whose menu it was
     if (c == M_REPORT) report();
     if (c == M_HIDE) { if (called) { putBack(true); setHidden(true); } else setHidden(!hidden); }
@@ -1010,6 +1017,11 @@ static void doMenu(int c, POINT p, int from = 0) { // from: the box whose menu i
     if (c == M_RULES) rulesWindow();
     if (c == M_JOIN) { L.join = !L.join; changed(); }
     if (c == M_UPDATE && !updating) updating = startJob(JobUpdate, L"", {}, 0, p, 0, 0, [](Running&) { updating = false; }) != 0;
+    if (c == M_SPACE) {
+        if (spacing) { if (HWND w = FindWindowW(L"StowawaySpace", nullptr)) { if (IsIconic(w)) ShowWindow(w, SW_RESTORE); SetForegroundWindow(w); } return; }
+        putBack(false); Str in; for (auto b : L.boxes) for (auto& i : b->items) { if (i.kind == 'G' && !i.icon.empty()) in += L"known\t" + escape(i.id) + L"\t" + escape(i.icon) + L"\n"; if (!i.key.empty() && i.last) in += L"last\t" + escape(i.key) + L"\t" + num(i.last) + L"\n"; }
+        spacing = startJob(JobSpace, in, {}, 0, p, 0, 0, [](Running&) { spacing = false; }) != 0;
+    }
     if (c == M_NEW) newBox(p, 'N', L"");
     if (c == M_FOLDER) folderBox(p);
     if (c == M_ONE || c == M_SPLIT) { auto w = windows(); splitGames(L, c == M_SPLIT, today()); closeGone(w); arrange(); changed(); watch(); scan(true); }
@@ -1026,7 +1038,7 @@ static void doMenu(int c, POINT p, int from = 0) { // from: the box whose menu i
     if (c >= M_ICON && c < M_ICON + 4) { L.icon = iconSizes[c - M_ICON]; dropFonts(); arrange(); changed(); }
     if (c >= M_SEE && c < M_SEE + 5) { L.see = sees[c - M_SEE]; for (auto b : L.boxes) paint(*b); changed(); }
 }
-static void commonMenu(HMENU m) {
+static void commonMenu(HMENU m, bool tray = false) {
     HMENU g = CreatePopupMenu(), i = CreatePopupMenu(), s = CreatePopupMenu();
     line(g, M_ONE, L"All in one Games box", L.games && !L.split); line(g, M_SPLIT, L"A box for each shop", L.games && L.split); line(g, M_NOGAMES, L"Don't add my games", !L.games);
     // Kinds of game: first who you can play with, then the tags most of the games have.
@@ -1042,7 +1054,7 @@ static void commonMenu(HMENU m) {
     if (!kindMenu.empty()) { if (!top.empty()) { line(k, 0, L""); sub(k, kt, L"More kinds"); } line(g, 0, L""); sub(g, k, L"A box for a kind of game"); }
     else { line(g, 0, L""); line(g, 0xFFFF, scanning ? L"A box for a kind of game (still looking)" : L"A box for a kind of game (Steam's notes couldn't be read)", false, true); DestroyMenu(k); DestroyMenu(kt); }
     bool some = false; for (auto& x : L.gone) some |= !starts(x, L"box:");
-    line(g, 0, L""); line(g, M_BACK, L"Bring back games I took out", false, !some);
+    line(g, 0, L""); line(g, M_BACK, L"Bring back games I took out", false, !some); if (tray) { line(g, 0, L""); line(g, M_SPACE, L"Space check..."); }
     const wchar_t* in[] = {L"Small", L"Medium", L"Large", L"Extra large"}; for (int k = 0; k < 4; k++) line(i, M_ICON + k, in[k], L.icon == iconSizes[k]);
     const wchar_t* sn[] = {L"Barely there", L"Light", L"Medium", L"Dark", L"Solid"}; for (int k = 0; k < 5; k++) line(s, M_SEE + k, sn[k], L.see == sees[k]);
     line(m, M_NEW, L"New box"); line(m, M_FOLDER, L"New box that shows a folder...");
@@ -1053,7 +1065,7 @@ static void commonMenu(HMENU m) {
 static void trayMenu() {
     HMENU m = CreatePopupMenu(); POINT p; GetCursorPos(&p);
     line(m, M_HIDE, hidden ? L"Show the boxes" : L"Hide the boxes"); SetMenuDefaultItem(m, M_HIDE, FALSE); line(m, 0, L"");
-    commonMenu(m);
+    commonMenu(m, true);
     line(m, 0, L""); line(m, M_START, L"Start with Windows", startsWithWindows()); line(m, M_ABOUT, L"How it works"); line(m, M_UPDATE, L"Check for updates", false, updating); line(m, M_REPORT, L"Save a report of what it sees"); line(m, 0, L"");
     line(m, M_QUIT, L"Put my normal desktop back"); line(m, M_REMOVE, L"Remove Stowaway...");
     doMenu(track(m, p), p);
@@ -1127,10 +1139,10 @@ static int itemAt(const Box& b, POINT p) {
     if (p.y < g.y0 || n < 0 || n >= (int)shown(b).size()) return -1;
     return n;
 }
-static int partAt(const Box& b, POINT p) { // 1 the dots, 2 the arrow, 3 the rest of the name bar
+static int partAt(const Box& b, POINT p) { // 1 the dots, 2 the arrow, 4 the dice, 3 the rest of the name bar
     if (b.kind == 'O' || p.y >= D(b, TITLE)) return 0;
     int w = b.rc.right - b.rc.left;
-    return p.x >= w - D(b, 32) ? 1 : p.x >= w - D(b, 56) ? 2 : 3;
+    return p.x >= w - D(b, 32) ? 1 : p.x >= w - D(b, 56) ? 2 : p.x >= w - D(b, 77) && hasDice(b) ? 4 : 3;
 }
 static void unselect(Box* but) { for (auto b : L.boxes) if (b != but) { bool any = false; for (auto& i : b->items) { any |= i.sel; i.sel = false; } if (any) paint(*b); } }
 static void raise(Box& b) { for (auto o : L.boxes) { RECT k; if (o != &b && o->wnd && IntersectRect(&k, &o->rc, &b.rc)) order(o->wnd, b.wnd); } }
@@ -1243,6 +1255,55 @@ static LRESULT CALLBACK findProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
+// ---- the dice: one game of a box, by chance
+
+static struct { HWND wnd; int box, dpi, hot; Str key; Strs had; } dice;
+static int G(double v) { return (int)floor(v * dice.dpi / 96 + .5); }
+static void diceClose() { HWND w = dice.wnd; dice.wnd = nullptr; if (w) DestroyWindow(w); }
+static Item* diceItem() { Box* b; int n; return dice.wnd && find(dice.key, &b, &n) && b->items[n].here ? &b->items[n] : nullptr; }
+static RECT diceButton(int k) { return {G(k ? 156 : 16), G(92), G(k ? 284 : 148), G(122)}; } // 0 play, 1 roll again
+static bool diceRoll() { // none comes twice until all had their turn
+    Box* b = L.byId(dice.box); if (!b) return false;
+    std::vector<int> all = playable(*b), v; if (all.empty()) return false;
+    for (int n : all) if (std::find(dice.had.begin(), dice.had.end(), keyOf(b->items[n])) == dice.had.end()) v.push_back(n);
+    if (v.empty()) { Str last = dice.key; dice.had.clear(); for (int n : all) if (all.size() == 1 || keyOf(b->items[n]) != last) v.push_back(n); }
+    LARGE_INTEGER t; QueryPerformanceCounter(&t); static ULONGLONG x = (ULONGLONG)t.QuadPart ^ GetTickCount64() << 20; x ^= (ULONGLONG)t.QuadPart; x += 0x9E3779B97F4A7C15ull; ULONGLONG z = x; z = (z ^ z >> 30) * 0xBF58476D1CE4E5B9ull; z = (z ^ z >> 27) * 0x94D049BB133111EBull; z ^= z >> 31;
+    dice.key = keyOf(b->items[v[z % v.size()]]); dice.had.push_back(dice.key); return true;
+}
+static void dicePaint() {
+    Item* i = diceItem(); Box* b = L.byId(dice.box); if (!i || !b) { diceClose(); return; }
+    int w = G(300), h = G(138); Canvas c(w, h); if (!c.px) return; RECT all = {0, 0, w, h}; uint32_t tint = palette[b->color % 8]; int s = G(48);
+    c.round(all, G(12), 0x12151C, 246); c.ring(all, G(12), 0xFFFFFF, 60, std::max(1, G(1)));
+    if (!i->px.empty()) { auto q = smaller(*i, s); c.image(G(16), G(20), q.data(), s, s, 255, false, all); } else c.round({G(16), G(20), G(16) + s, G(20) + s}, G(8), 0xFFFFFF, 22);
+    bool steam = false; for (auto x : L.boxes) for (auto& y : x->items) steam |= y.shop == L"steam" && y.last;
+    c.text(labelOf(*i), {G(78), G(18), w - G(14), G(58)}, fontOf(G(15), FW_SEMIBOLD), DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_EDITCONTROL, 0xFFFFFF, 245, false, all);
+    c.text(i->last ? L"Last played " + agoText(i->last, nowSeconds()) : i->shop == L"steam" && steam ? L"Steam has no play recorded" : L"", {G(78), G(60), w - G(14), G(78)}, fontOf(G(12), FW_NORMAL), DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, 0xFFFFFF, 150, false, all);
+    for (int k = 0; k < 2; k++) { RECT r = diceButton(k); c.round(r, G(7), k ? 0xFFFFFF : tint, k ? (dice.hot == k ? 60 : 30) : dice.hot == k ? 255 : 200); c.text(k ? L"Roll again" : L"Play", r, fontOf(G(13), FW_SEMIBOLD), DT_CENTER | DT_VCENTER | DT_SINGLELINE, k ? 0xFFFFFF : 0x12151C, 245, false, all); }
+    int m = monAt({(b->rc.left + b->rc.right) / 2, b->rc.top}); const RECT& at = mons[m].work; POINT to = {std::max(at.left, std::min(b->rc.right - w, at.right - w)), std::max(at.top, std::min(b->rc.top + D(*b, TITLE) + G(4), at.bottom - h))};
+    c.show(dice.wnd, to, 255); SetWindowPos(dice.wnd, HWND_TOPMOST, to.x, to.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+static void dicePress(int k) {
+    if (k == 1) { if (diceRoll()) dicePaint(); else diceClose(); }
+    if (k == 0) { Item* i = diceItem(); diceClose(); if (i) openItems({i}); }
+}
+static void diceOpen(Box& b) {
+    diceClose(); dice.box = b.id; dice.dpi = b.dpi; dice.hot = -1; dice.key.clear(); dice.had.clear(); if (!diceRoll()) return;
+    dice.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"StowawayDice", L"Pick for me", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr); if (!dice.wnd) return;
+    dicePaint(); if (dice.wnd) { SetForegroundWindow(dice.wnd); SetFocus(dice.wnd); }
+}
+static LRESULT CALLBACK diceProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (h != dice.wnd) return DefWindowProcW(h, m, w, l);
+    auto on = [&] { POINT p = {GET_X_LPARAM(l), GET_Y_LPARAM(l)}; for (int k = 0; k < 2; k++) { RECT r = diceButton(k); if (PtInRect(&r, p)) return k; } return -1; };
+    switch (m) {
+    case WM_MOUSEMOVE: { int k = on(); if (k != dice.hot) { dice.hot = k; dicePaint(); } return 0; }
+    case WM_LBUTTONUP: dicePress(on()); return 0;
+    case WM_KEYDOWN: if (w == VK_ESCAPE) diceClose(); else if (w == VK_RETURN) dicePress(0); else if (w == VK_SPACE) dicePress(1); return 0;
+    case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE) PostMessageW(h, WM_CLOSE, 0, 0); return 0; // a click elsewhere
+    case WM_CLOSE: diceClose(); return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
 static LRESULT CALLBACK boxProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_NCCREATE) SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW*)l)->lpCreateParams);
     if (m == WM_DESTROY) RevokeDragDrop(h);
@@ -1283,6 +1344,7 @@ static LRESULT CALLBACK boxProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
         SetFocus(h); unselect(b); int n = itemAt(*b, p), e = edgesAt(*b, p), part = partAt(*b, p); std::vector<int> list = shown(*b); POINT q; GetCursorPos(&q);
         if (!e && part == 1) { boxMenu(*b, {b->rc.right - D(*b, 32), b->rc.top + D(*b, TITLE)}); return 0; }
+        if (!e && part == 4) { if (m == WM_LBUTTONDOWN) diceOpen(*b); return 0; }
         if (!e && (part == 2 || (part == 3 && m == WM_LBUTTONDBLCLK))) { roll(*b); return 0; }
         if (!e && n >= 0 && m == WM_LBUTTONDBLCLK && !L.single) { for (auto& i : b->items) i.sel = false; b->items[list[n]].sel = true; openSelected(*b); return 0; }
         grab = {}; grab.id = b->id; grab.down = true; grab.from = q; grab.rc = b->rc; grab.edges = e; grab.item = e ? -1 : n; if (Box* t = e ? nullptr : tabAt(*b, p)) grab.tab = t->id;
@@ -1504,7 +1566,7 @@ static void dump() {
         Grid g = gridOf(*b); auto list = shown(*b);
         for (size_t n = 0; n < b->items.size(); n++) { auto& i = b->items[n]; int k = (int)(std::find(list.begin(), list.end(), (int)n) - list.begin()); RECT c = i.here ? cellOf(*b, g, k) : RECT{}; o += L"item\t" + num(b->id) + L"\t" + i.kind + L"\t" + i.id + L"\t" + labelOf(i) + L"\t" + num(i.here) + L"\t" + num(i.hand) + L"\t" + num(i.dead) + L"\t" + num(i.w) + L"\t" + num(b->rc.left + (c.left + c.right) / 2) + L"\t" + num(b->rc.top + c.top + g.ch / 3) + L"\t"; unsigned sum = 0; for (uint32_t x : i.px) sum = sum * 31 + x; o += num(sum) + L"\t" + num(i.used) + L"\t" + num(i.h) + L"\t" + num(i.last) + L"\n"; }
     }
-    o += L"typed\t" + typed + L"\t" + (typed.empty() ? L"" : [] { Str s; for (auto i : hits()) s += labelOf(*i) + L"|"; return s; }()) + L"\n"; for (auto& r : L.rules) o += L"rule\t" + ruleText(r) + L"\n";
+    o += L"dice\t" + (diceItem() ? labelOf(*diceItem()) : L"") + L"\n"; o += L"typed\t" + typed + L"\t" + (typed.empty() ? L"" : [] { Str s; for (auto i : hits()) s += labelOf(*i) + L"|"; return s; }()) + L"\n"; for (auto& r : L.rules) o += L"rule\t" + ruleText(r) + L"\n";
     saveText(homeDir() + L"\\state.txt", o + traced + L"end\n"); traced.clear();
 }
 #endif
@@ -1590,6 +1652,7 @@ static int boxes() {
     c.lpfnWndProc = boxProc; c.lpszClassName = L"StowawayBox"; c.style = CS_DBLCLKS; RegisterClassW(&c);
     c.lpfnWndProc = DefWindowProcW; c.lpszClassName = L"StowawayGhost"; c.style = 0; RegisterClassW(&c);
     c.lpfnWndProc = findProc; c.lpszClassName = L"StowawayFind"; RegisterClassW(&c);
+    c.lpfnWndProc = diceProc; c.lpszClassName = L"StowawayDice"; c.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassW(&c);
     c.lpfnWndProc = rulesProc; c.lpszClassName = L"StowawayRules"; c.hCursor = LoadCursor(nullptr, IDC_ARROW); c.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); RegisterClassW(&c);
     c.lpfnWndProc = keyProc; c.lpszClassName = L"StowawayKey"; c.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); RegisterClassW(&c);
     mainWnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"StowawayMain", L"Stowaway", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);

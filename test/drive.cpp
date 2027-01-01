@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <winsock2.h>
 #include <tlhelp32.h>
+#include <commctrl.h>
 #include <psapi.h>
 #include <algorithm>
 
@@ -33,7 +34,7 @@ static void winD() { key(VK_LWIN, false); Sleep(30); tap('D'); key(VK_LWIN, true
 
 struct B { int id; Str kind, role, title; RECT rc; int dpi; bool vis; Str mon; bool away; HWND wnd; int tab; bool front; int top; };
 struct I { int box; Str kind, id, label; bool here, hand, dead; int w, x, y; unsigned pic; int used; int h; };
-static std::vector<B> bs; static std::vector<I> is; static bool hid, up; static int raw, busy, keyOn, keyIs; static Str typed; static Strs found, rules; static std::string traces;
+static std::vector<B> bs; static std::vector<I> is; static bool hid, up; static int raw, busy, keyOn, keyIs; static Str typed, diced; static Strs found, rules; static std::string traces;
 static HWND app() { return FindWindowW(L"StowawayMain", nullptr); }
 static bool state() {
     Str p = homeDir() + L"\\state.txt"; DeleteFileW(p.c_str()); HWND w = app(); if (!w) return false;
@@ -45,6 +46,7 @@ static bool state() {
         if (f[0] == L"raw") raw = _wtoi(f[1].c_str());
         if (f[0] == L"called") { up = f[1] == L"1"; keyOn = _wtoi(f[2].c_str()); keyIs = _wtoi(f[3].c_str()); }
         if (f[0] == L"typed" && f.size() > 2) { typed = f[1]; found = split(f[2], '|'); if (!found.empty()) found.pop_back(); }
+        if (f[0] == L"dice") diced = f[1];
         if (f[0] == L"rule") rules.push_back(f[1]);
         if (f[0] == L"trace") traces += "      " + utf8(f[1]) + "\n";
         if (f[0] == L"busy") busy = _wtoi(f[1].c_str());
@@ -377,6 +379,29 @@ static int played_() { // what was played last, in the top row of its box
     PostMessageW(app(), WM_STOP, 0, 0); Sleep(1500); start(installedExe(), L"/start"); Sleep(2500); s = show(); check(starts(s, L"Rift Guard|Moon Racer|Castle & Crown|"), "still there after a restart");
     check(boxMenu(L"Games", {L"Recently played on top"}) && boxField(L"Games", 17) == L"0", "and off again"); show(); check(!box(L"Games")->top && many() == all_, ""); return 0;
 }
+static int dice() { // one game by chance
+    quiet(); POINT q = bare(); RECT r = box(L"Games")->rc; auto open_ = [&] { state(); r = box(L"Games")->rc; at(r.left + 150, r.top + 14); pump(200); press(r.right - 67, r.top + 15); HWND w = nullptr; for (int k = 0; k < 20 && !w; k++) { Sleep(100); w = FindWindowW(L"StowawayDice", nullptr); } Sleep(200); state(); return w; };
+    at(r.right - 67, r.top + 15); pump(300); shot(L"48-dice-hover"); check(!FindWindowW(L"StowawayDice", nullptr), ""); HWND w = open_(); check(w && boxOf(diced.c_str()) == L"Games", "the dice picks a game of that box"); shot(L"49-dice"); if (!w) return 0;
+    RECT d; GetWindowRect(w, &d); auto again = [&] { press(d.left + 220, d.top + 107); Sleep(150); state(); }; Strs had = {diced}; for (int k = 0; k < 40; k++) { again(); if (std::find(had.begin(), had.end(), diced) != had.end()) break; had.push_back(diced); } Str all_; for (auto& h : had) all_ += h + L"|"; printf("   %d games: %s\n", (int)had.size(), utf8(all_).c_str());
+    int n = 0; for (auto& i : is) n += i.box == box(L"Games")->id && i.here && !i.dead; check((int)had.size() == n, "each game once before one comes again"); tap(VK_ESCAPE); Sleep(300); check(!FindWindowW(L"StowawayDice", nullptr), "Esc closes it"); check(open_() != nullptr, ""); press(q.x, q.y); Sleep(500); check(!FindWindowW(L"StowawayDice", nullptr), "so does a click elsewhere");
+    w = open_(); if (w) { GetWindowRect(w, &d); for (int k = 0; k < 60 && diced != L"Rift Guard"; k++) again(); check(pids(L"RiftGuard.exe").empty() && diced == L"Rift Guard", "nothing starts by itself"); press(d.left + 82, d.top + 107); bool up_ = false; for (int k = 0; k < 40 && !up_; k++) { Sleep(250); up_ = !pids(L"RiftGuard.exe").empty(); } check(up_ && !FindWindowW(L"StowawayDice", nullptr), "Play starts it"); endAll(L"RiftGuard.exe"); }
+    r = box(L"Folders")->rc; at(r.left + 100, r.top + 14); pump(200); press(r.right - 67, r.top + 15); Sleep(500); check(!FindWindowW(L"StowawayDice", nullptr), "a box without games has no dice"); at(q.x, q.y); quiet(); return 0;
+}
+static Str cellText(HWND list, int row, int col) { // from another program's list
+    DWORD pid; GetWindowThreadProcessId(list, &pid); HANDLE p = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, pid); BYTE* far_ = p ? (BYTE*)VirtualAllocEx(p, nullptr, 4096, MEM_COMMIT, PAGE_READWRITE) : nullptr; wchar_t t[300] = L"";
+    if (far_) { LVITEMW i = {}; i.iSubItem = col; i.pszText = (wchar_t*)(far_ + 1024); i.cchTextMax = 299; WriteProcessMemory(p, far_, &i, sizeof i, nullptr); SendMessageW(list, LVM_GETITEMTEXTW, row, (LPARAM)far_); ReadProcessMemory(p, far_ + 1024, t, 598, nullptr); VirtualFreeEx(p, far_, 0, MEM_RELEASE); }
+    if (p) CloseHandle(p); return t;
+}
+static int space() { // what takes up the drives
+    quiet(); check(!boxMenu(L"Games", {L"All boxes", L"Games", L"Space check..."}), "not in the boxes' own menu"); check(trayMenu({L"Games", L"Space check..."}), ""); HWND w = nullptr; for (int k = 0; k < 50 && !w; k++) { Sleep(100); w = FindWindowW(L"StowawaySpace", nullptr); } check(w != nullptr, "the space check opens"); if (!w) return 0;
+    HWND list = GetDlgItem(w, 21), says = GetDlgItem(w, 22), drives = GetDlgItem(w, 20); auto text = [](HWND h) { wchar_t t[300] = L""; SendMessageW(h, WM_GETTEXT, 300, (LPARAM)t); return Str(t); }; for (int k = 0; k < 80 && (!ListView_GetItemCount(list) || has(text(says), L"counting")); k++) Sleep(250); Sleep(300); shot(L"49-space");
+    int n = ListView_GetItemCount(list); bool whole = true; for (int k = 0; k < n; k++) { Str l; for (int c = 0; c < 5; c++) l += cellText(list, k, c) + L" | "; printf("   %s\n", utf8(l).c_str()); whole &= !cellText(list, k, 0).empty() && !cellText(list, k, 1).empty() && cellText(list, k, 2) == L"C:"; } printf("   %s\n", utf8(text(says)).c_str());
+    check(n >= 13 && whole, "every game with its size and drive"); check(cellText(list, 0, 0) == L"Castle & Crown" && cellText(list, 0, 1) == L"5.02 GB", "the largest first, as Steam says"); auto row = [&](const wchar_t* name) { for (int k = 0; k < n; k++) if (cellText(list, k, 0) == name) return k; return -1; };
+    check(cellText(list, row(L"Dungeon Crew"), 3) == L"yesterday" && cellText(list, row(L"Star Harbor"), 3) == L"2 days ago" && cellText(list, row(L"Old Kingdom"), 3) == L"3 days ago", "when each was last played"); check(cellText(list, row(L"Goal 27"), 3) == L"not known", "and it says so when nobody knows"); check(has(text(says), L" games, "), "");
+    { HWND head = ListView_GetHeader(list); RECT h; GetWindowRect(head, &h); int x = h.left; for (int c = 0; c < 3; c++) x += ListView_GetColumnWidth(list, c); SetForegroundWindow(w); press(x + 40, (h.top + h.bottom) / 2); Sleep(500); Str a = cellText(list, 0, 3); printf("   first now: %s, %s\n", utf8(cellText(list, 0, 0)).c_str(), utf8(a).c_str()); check(a == L"no play recorded" && cellText(list, n - 1, 3) == L"not known", "sorted by last played, the longest ago first"); }
+    SendMessageW(drives, CB_SETCURSEL, 1, 0); SendMessageW(w, WM_COMMAND, MAKEWPARAM(20, CBN_SELCHANGE), (LPARAM)drives); check(ListView_GetItemCount(list) == n, "a drive by itself"); { wchar_t t[200] = L""; SendMessageW(drives, CB_GETLBTEXT, 1, (LPARAM)t); printf("   %s\n", utf8(t).c_str()); }
+    trayMenu({L"Games", L"Space check..."}); Sleep(600); check(GetForegroundWindow() == w, "asked for again, the same window comes forward"); tap(VK_ESCAPE); for (int k = 0; k < 30 && pids(L"Stowaway.exe").size() > 2; k++) Sleep(200); check(!IsWindow(w) && pids(L"Stowaway.exe").size() == 2, "and nothing stays behind"); quiet(); return 0;
+}
 static int rules_() { // the user's own rules
     Str memo = env(L"USERPROFILE") + L"\\Desktop\\memo.txt"; CloseHandle(CreateFileW(memo.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)); Sleep(1500);
     quiet(); check(boxMenu(L"Games", {L"New box"}), ""); Sleep(500); words("Texts"); tap(VK_RETURN); Sleep(500); state(); check(box(L"Texts") != nullptr, "");
@@ -469,6 +494,6 @@ static int published(const Str& dir) { // after a release: the version before it
 int main() {
     int n; LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n); if (n < 3) return 2;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); OleInitialize(nullptr); EnumWindows(awayWith, 0); Sleep(700); out = a[1]; Str s = a[2]; printf("== %s\n", utf8(s).c_str());
-    if (s == L"asks") asks(a[3]); if (s == L"old") old(a[3]); if (s == L"published") published(a[3]); if (s == L"first") first(); if (s == L"hands") hands(); if (s == L"changes") changes(); if (s == L"trouble") trouble(); if (s == L"wallpaper") wallpaper(); if (s == L"lift") lift(); if (s == L"real") real(); if (s == L"menu") menu_(); if (s == L"hand") hand(); if (s == L"key") key_(); if (s == L"update") update(); if (s == L"soak") soak(); if (s == L"xbox") xbox(); if (s == L"find") find_(); if (s == L"tabs") tabs(); if (s == L"played") played_(); if (s == L"rules") rules_(); if (s == L"leave") leave(); if (s == L"idle") idle(a[3]);
+    if (s == L"asks") asks(a[3]); if (s == L"old") old(a[3]); if (s == L"published") published(a[3]); if (s == L"first") first(); if (s == L"hands") hands(); if (s == L"changes") changes(); if (s == L"trouble") trouble(); if (s == L"wallpaper") wallpaper(); if (s == L"lift") lift(); if (s == L"real") real(); if (s == L"menu") menu_(); if (s == L"hand") hand(); if (s == L"key") key_(); if (s == L"update") update(); if (s == L"soak") soak(); if (s == L"xbox") xbox(); if (s == L"find") find_(); if (s == L"tabs") tabs(); if (s == L"played") played_(); if (s == L"dice") dice(); if (s == L"space") space(); if (s == L"rules") rules_(); if (s == L"leave") leave(); if (s == L"idle") idle(a[3]);
     printf("%d checks, %d failed\n", all, bad); return bad != 0;
 }

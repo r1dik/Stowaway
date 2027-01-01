@@ -156,7 +156,7 @@ struct DoubleClick {        // two presses close together in time and place
 };
 
 // What a look at the desktop and the shops found.
-struct Found { Str key, shop, name, run, icon, dir; Strs tags; Strs also; long long last = 0; }; // also: other ways a shortcut can name it, in lower case
+struct Found { Str key, shop, name, run, icon, dir; Strs tags; Strs also; long long last = 0, size = 0; }; // also: other ways a shortcut can name it, in lower case
 struct Sorted { Str kind; Str key; bool dead = false; Str shop; Str play; }; // kind: game, program, folder, file
 // Puts new icons where they belong and takes away games that are no longer installed.
 void sortDesktop(Layout& l, const std::vector<std::pair<Str, Sorted>>& desk, const std::vector<Found>& games, bool looked, int day);
@@ -186,6 +186,7 @@ Strs playedGames();
 std::vector<Played> playedTimes();                  // when Windows last saw them run
 void steamPlayed(const std::string& text, std::vector<std::pair<Str, long long>>& out); // from Steam's own notes for one account
 long long nowSeconds();
+Str agoText(long long at, long long now);             // "yesterday", "12 days ago"
 std::vector<Strs> steamTags(const Str& steam, const std::vector<uint32_t>& ids); // (steamtags.cpp)
 int steamShard(uint32_t id);
 const std::vector<Str>& featureNames();
@@ -193,7 +194,7 @@ const std::vector<Str>& featureNames();
 // ---- the other process (helper.cpp)
 // Anything that lets other companies' code in (icons, right-click menus, opening things) happens in
 // a short-lived second copy of the program, so it can't slow down, bloat or crash the boxes.
-enum JobKind { JobIcons = 1, JobScan, JobMenu, JobOpen, JobRename, JobPick, JobUpdate };
+enum JobKind { JobIcons = 1, JobScan, JobMenu, JobOpen, JobRename, JobPick, JobUpdate, JobSpace };
 enum { WM_JOB = WM_APP + 1, WM_TRAY, WM_AGAIN, WM_STOP, WM_DUMP, WM_LATER, WM_PICTURE };
 enum { AskRename = 1, AskTakeOut, AskLoose, AskOpened, AskMoveTo = 100 };
 struct Slot { int px, w, h; LONG state; DWORD off; };
@@ -204,6 +205,7 @@ struct Job {
 };
 int helperMain(const wchar_t* arg);
 int guardMain(const wchar_t* arg);
+void spaceWindow(POINT at, std::function<std::vector<Found>()> games); // (space.cpp)
 
 // ---- newer versions (update.cpp)
 struct Release { Str version, notes, url; std::string sha; };

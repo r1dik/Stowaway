@@ -14,7 +14,7 @@ New-Item -ItemType Directory "$steam\steamapps\common" -Force | Out-Null; New-It
 Set-Content "$steam\steamapps\libraryfolders.vdf" "`"libraryfolders`"`n{`n`"0`"`n{`n`"path`" `"C:\\FakeSteam`"`n}`n`"1`"`n{`n`"path`" `"C:\\FakeSteam2`"`n`"apps`"`n{`n`"520`" `"12345`"`n}`n}`n}" -Encoding ascii
 $i = 0; foreach ($g in @(500, "Dungeon Crew"), @(510, "Star Harbor"), @(520, "Pixel Farm"), @(530, "Neon Drift: Deluxe Edition"), @(540, "Castle & Crown"), @(431960, "Wallpaper Engine"), @(228980, "Steamworks Common Redistributables")) {
   $steam = if ($g[0] -eq 520) { "C:\FakeSteam2" } else { "C:\FakeSteam" }; $dir = $g[1] -replace '[:&]', ''; New-Item -ItemType Directory "$steam\steamapps\common\$dir" -Force | Out-Null; Copy-Item $exes[$i++ % $exes.Count] "$steam\steamapps\common\$dir\$($dir -replace ' ', '').exe"
-  Set-Content "$steam\steamapps\appmanifest_$($g[0]).acf" "`"AppState`"`n{`n`"appid`" `"$($g[0])`"`n`"name`" `"$($g[1])`"`n`"installdir`" `"$dir`"`n}" -Encoding ascii }
+  Set-Content "$steam\steamapps\appmanifest_$($g[0]).acf" "`"AppState`"`n{`n`"appid`" `"$($g[0])`"`n`"name`" `"$($g[1])`"`n`"installdir`" `"$dir`"`n`"SizeOnDisk`" `"$($g[0])0000000`"`n}" -Encoding ascii }
 # When they were last played: Steam's own notes for an account, and Windows' list of games it has seen running.
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); New-Item -ItemType Directory "C:\FakeSteam\userdata\1234\config" -Force | Out-Null
 Set-Content "C:\FakeSteam\userdata\1234\config\localconfig.vdf" "`"UserLocalConfigStore`"`n{`n`"Software`"`n{`n`"Valve`"`n{`n`"Steam`"`n{`n`"apps`"`n{`n`"500`"`n{`n`"LastPlayed`" `"$($now - 86400)`"`n}`n`"510`"`n{`n`"LastPlayed`" `"$($now - 172800)`"`n}`n`"520`"`n{`n`"LastPlayed`" `"$($now - 864000)`"`n}`n}`n}`n}`n}`n}" -Encoding ascii

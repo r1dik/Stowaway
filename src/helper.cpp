@@ -163,6 +163,17 @@ static void scan() {
     output(out + L"end\n");
 }
 
+static void space() {
+    std::vector<Found> known; std::vector<std::pair<Str, long long>> last;
+    for (auto& l : input()) { Strs f = split(l, '\t'); if (f[0] == L"known" && f.size() > 2) known.push_back({unescape(f[1]), L"", L"", L"", unescape(f[2]), L"", {}}); if (f[0] == L"last" && f.size() > 2) last.push_back({unescape(f[1]), _wtoi64(f[2].c_str())}); }
+    spaceWindow({job->x, job->y}, [known, last] {
+        Strs menu; startMenu(knownFolder(FOLDERID_Programs), 0, menu); startMenu(knownFolder(FOLDERID_CommonPrograms), 0, menu);
+        std::vector<Found> v = findGames(menu, known); auto times = playedTimes();
+        for (auto& g : v) { for (auto& x : last) if (x.first == g.key) g.last = std::max(g.last, x.second); for (auto& p : times) if (!g.dir.empty() && inside(p.exe, g.dir)) g.last = std::max(g.last, p.at); }
+        return v;
+    });
+}
+
 // ---- the right-click menu that Windows itself makes
 
 static IContextMenu2* cm2; static IContextMenu3* cm3;
@@ -300,6 +311,7 @@ int helperMain(const wchar_t* arg) {
         case JobRename: rename(); break;
         case JobPick: pick(); break;
         case JobUpdate: checkForUpdate(helperWindow()); break;
+        case JobSpace: space(); break;
     }
     // Leaving without OleUninitialize on purpose: add-ons that misbehave while closing can't hold things up.
     ExitProcess(0);
