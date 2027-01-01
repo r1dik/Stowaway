@@ -168,7 +168,7 @@ std::vector<int> orderOf(const Box& b, int cols); // the items that are there, a
 int topRow(const Box& b, int cols); // how many of them stand there because they were played last
 struct Played { Str exe, key; long long at; }; // a program that ran as a game, or a game by its shop's number
 bool notePlayed(Layout& l, const std::vector<Played>& v); // true when one of them is in a box and wasn't known yet
-extern const wchar_t* const shopNames[][2];
+extern const wchar_t* const shopNames[5][2];
 
 // ---- games (games.cpp)
 Strs steamValues(const std::string& text, const char* key);

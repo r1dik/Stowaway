@@ -1,5 +1,5 @@
 # Every push to main is built and tried out. When src/version.h holds a version that has no release yet, and
-# everything passes, it is published too. Nothing here runs for pull requests, and only the job "release" may write.
+# everything passes, it is published too. The tour is shared among several machines, so it's done sooner. Nothing here runs for pull requests, and only the job "release" may write.
 name: Build
 on:
   push:
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
     defaults:
@@ -20,6 +20,7 @@ jobs:
     outputs:
       new: ${{ steps.version.outputs.new }}
       version: ${{ steps.version.outputs.version }}
+      parts: ${{ steps.version.outputs.parts }}
       sha: ${{ steps.pack.outputs.sha }}
     steps:
       # Only what is already on GitHub's machine is used, and GitHub's own way to pass files on. No packages.
@@ -40,27 +41,18 @@ jobs:
             if ((Get-Content whats-new.txt -TotalCount 1).Trim() -ne $v) { throw "whats-new.txt is not about $v yet" }
           }
           "version $v, new: $new"
-          "version=$v", "new=$("$new".ToLower())" | Add-Content $env:GITHUB_OUTPUT
+          $parts = @($(if ($new) { Get-Content test/all.txt } else { Get-Content test/steps.txt }) | ForEach-Object { "$_".Trim() })   # one line for each machine
+          "version=$v", "new=$("$new".ToLower())", "parts=$(ConvertTo-Json -Compress -InputObject $parts)" | Add-Content $env:GITHUB_OUTPUT
       - name: Build
         id: build
         run: cd code; ./build.ps1
       - name: Check the parts
         run: code\out\unit.exe
-      - name: Use it
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 45
-        env:
-          TOUR: ${{ steps.version.outputs.new == 'true' && 'whole' || '' }}
-        run: |
-          cd code
-          powershell -NoProfile -ExecutionPolicy Bypass -File test\run.ps1
-      - name: Keep the pictures and the log
-        if: ${{ !cancelled() }}
+      - name: Hand it to the machines that try it
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, GitHub's own
         with:
-          name: results
-          path: code/results
-          if-no-files-found: ignore
+          name: programs
+          path: code/out/*.exe
       - name: Pack what goes out
         id: pack
         if: steps.version.outputs.new == 'true'
@@ -76,8 +68,48 @@ jobs:
         with:
           name: release
           path: pack
-  release:
+  tour:
     needs: build
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJson(needs.build.outputs.parts) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TOUR: ${{ matrix.part }}
+      LOOK: ${{ needs.build.outputs.new != 'true' }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Get the code and the programs
+        run: |
+          gh repo clone $env:GITHUB_REPOSITORY code -- --quiet
+          cd code; git checkout --quiet $env:GITHUB_SHA
+          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name programs --dir out
+      - name: Use it
+        run: |
+          cd code
+          powershell -NoProfile -ExecutionPolicy Bypass -File test\run.ps1
+          exit $LASTEXITCODE
+      - name: Name the results
+        id: name
+        if: ${{ !cancelled() }}
+        run: '"name=results " + ($env:TOUR -replace "[^a-z ]", "") | Add-Content $env:GITHUB_OUTPUT'
+      - name: Keep the pictures and the log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, GitHub's own
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: code/results
+          if-no-files-found: ignore
+  release:
+    needs: [build, tour]
     if: needs.build.outputs.new == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10

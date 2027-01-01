@@ -11,9 +11,8 @@ $before = Everything
 $env:STOWAWAY_RELEASES = "http://127.0.0.1:18080/latest"   # never the real page
 Copy-Item "$root\out\StowawayTest.exe" "$r\Stowaway.exe"
 $bad = 0
-# Which parts of the tour to run: the ones in steps.txt, all of them for a new version, or the one that comes after a release.
-$all = "asks old first xbox real hands menu hand key update find tabs rules played dice space soak changes trouble lift wallpaper leave idle".Split()
-$steps = @(switch ($env:TOUR) { "whole" { $all } "published" { "published" } default { Get-Content "$PSScriptRoot\steps.txt" } })
+# Which parts of the tour to run: what TOUR says, or else what steps.txt says. all.txt has the whole tour, a line for each machine; "published" comes after a release.
+$steps = @($(if ($env:TOUR) { $env:TOUR } else { Get-Content "$PSScriptRoot\steps.txt" }).Split() | Where-Object { $_ })
 if ($steps -contains "asks") { & "$root\out\drive.exe" $r asks "$root\out\Stowaway.exe" 2>&1 | Say; $bad += $LASTEXITCODE }
 if ($steps -contains "old" -or $steps -contains "published") { # the last two released versions before this one, built again from their own code
   Set-Location $root; $mine = "v" + [regex]::Match((Get-Content src\version.h -Raw), 'VERSION_A "([\d.]+)"').Groups[1].Value
@@ -29,6 +28,6 @@ if ($steps -contains "idle") { & "$root\out\drive.exe" $r idle "$root\out\Stowaw
 Remove-Item "$r\Stowaway.exe"
 Add-Type -AssemblyName System.Drawing
 Get-ChildItem "$r\*.bmp" | ForEach-Object { $b = [Drawing.Image]::FromFile($_.FullName); $b.Save($_.FullName.Replace(".bmp", ".png"), [Drawing.Imaging.ImageFormat]::Png); $b.Dispose(); Remove-Item $_.FullName }
-if (!$env:TOUR -and (Test-Path "$PSScriptRoot\look.txt")) { foreach ($p in Get-Content "$PSScriptRoot\look.txt") { if (!(Test-Path "$r\$p.png")) { continue } # pictures to look at, as text in the log
+if ($env:LOOK -eq "true" -and (Test-Path "$PSScriptRoot\look.txt")) { foreach ($p in Get-Content "$PSScriptRoot\look.txt") { if (!(Test-Path "$r\$p.png")) { continue } # pictures to look at, as text in the log
   $b = [Drawing.Image]::FromFile("$r\$p.png"); $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg); $b.Dispose(); $t = [Convert]::ToBase64String($m.ToArray()); for ($i = 0; $i -lt $t.Length; $i += 2000) { "PICTURE $p " + $t.Substring($i, [math]::Min(2000, $t.Length - $i)) } } }
 exit $(if ($bad) { 1 } else { 0 })

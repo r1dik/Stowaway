@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <math.h>
 
-const wchar_t* const shopNames[][2] = {{L"steam", L"Steam"}, {L"epic", L"Epic"}, {L"gog", L"GOG"}, {L"xbox", L"Xbox"}, {L"other", L"Other games"}};
+const wchar_t* const shopNames[5][2] = {{L"steam", L"Steam"}, {L"epic", L"Epic"}, {L"gog", L"GOG"}, {L"xbox", L"Xbox"}, {L"other", L"Other games"}};
 
 static bool isShop(const Str& role) {
     for (auto& s : shopNames) if (role == s[0]) return true;
