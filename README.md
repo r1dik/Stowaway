@@ -13,6 +13,8 @@ Boxes for the Windows desktop: games, programs, folders and files in named boxes
 - **Rules of the user's own** come before the built-in sorting, and never move something placed by hand (`ruleFits` in `model.cpp`).
 - **Check for updates** (`update.cpp`) asks GitHub for the newest release of this repository, only when it is picked in the menu. The download has to match the checksum GitHub gives for it, and is installed the way a copy started by hand is.
 - **Recently played on top** is a switch for each box (`orderOf` in `model.cpp`). When a game was last played comes from Steam's own file for the account (`localconfig.vdf`, read only), from what Windows notes about games it saw running, and from what is opened in a box. While a box has it on, two places in the registry are watched for a game that starts. The times are kept in the layout file and go nowhere else.
+- **The dice** shows on boxes with two games or more while the mouse is over them. It suggests one by chance, and nothing starts until Play is pressed.
+- **The space check** (`space.cpp`) is a window of its own in the short-lived second copy. Sizes are Steam's own numbers; for other shops it adds up the files. What can't be known says so, and nothing is ever removed.
 - **Gray** means that the thing behind a shortcut is certainly gone: for a Steam game, every Steam folder could be read and Steam has no trace of it.
 - **A report** (in the menu of the icon by the clock) writes down what the program sees, as a text file on the desktop. Nothing is sent.
 - **Icons, right-click menus, opening things and looking for games** run in a short-lived second copy (`helper.cpp`), so add-ons of other programs never load into the part that stays.

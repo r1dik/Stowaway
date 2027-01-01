@@ -1,4 +1,5 @@
 0.5.0
 - Recently played on top: right-click a box's name and turn it on. Its top row then shows the games in that box you played last, as many as fit across. The box stays the same size, and each game still shows once.
-- It counts games you start from Steam itself, and games from other shops when Windows notices them running.
-- Each box has its own switch, and it's off until you turn it on.
+- Each box has its own switch, and it's off until you turn it on. Games you start from Steam itself count too.
+- Pick for me: hold your mouse over a box with games and press the dice at the top right. It suggests one, and you can play it or roll again.
+- Space check: in the menu of the icon by the clock, open Games and pick "Space check...". It lists each game's size, drive and when you last played it. Press a column's name to sort by it.

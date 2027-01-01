@@ -1034,7 +1034,7 @@ static void doMenu(int c, POINT p, int from = 0) { // from: the box whose menu i
     if (c == M_START) startWithWindows(!startsWithWindows());
     if (c == M_QUIT) quit(true);
     if (c == M_REMOVE) beginRemove();
-    if (c == M_ABOUT) MessageBoxW(mainWnd, L"Stowaway " VERSION L"\n\nDouble-click an empty part of the desktop to hide the boxes, and again to show them.\nDouble-click a box's name to roll it up.\nCtrl and the mouse wheel over a box changes the icon size.\nThe key in this menu brings the boxes up over your windows. Then type a few letters to find something and press Enter to open it.\nRight-click a box's name to join it with another box, as tabs, or to split it off again.\n\nYour files stay in the folders they were in. A box only remembers which icons it shows, and something you drag in from elsewhere is a link to the real one. Stowaway only goes online when you pick \"Check for updates\", to ask GitHub for the newest version.\n\nFor your normal desktop, pick \"Put my normal desktop back\" in this menu. To take Stowaway off this PC, pick \"Remove Stowaway\".", L"Stowaway", MB_OK | MB_ICONINFORMATION);
+    if (c == M_ABOUT) MessageBoxW(mainWnd, L"Stowaway " VERSION L"\n\nDouble-click an empty part of the desktop to hide the boxes, and again to show them.\nDouble-click a box's name to roll it up.\nCtrl and the mouse wheel over a box changes the icon size.\nThe key in this menu brings the boxes up over your windows. Then type a few letters to find something and press Enter to open it.\nRight-click a box's name to join it with another box, as tabs, or to split it off again. There you can also keep the games you played last on top.\nThe dice at the top of a box with games picks one for you.\n\nYour files stay in the folders they were in. A box only remembers which icons it shows, and something you drag in from elsewhere is a link to the real one. Stowaway only goes online when you pick \"Check for updates\", to ask GitHub for the newest version.\n\nFor your normal desktop, pick \"Put my normal desktop back\" in this menu. To take Stowaway off this PC, pick \"Remove Stowaway\".", L"Stowaway", MB_OK | MB_ICONINFORMATION);
     if (c >= M_ICON && c < M_ICON + 4) { L.icon = iconSizes[c - M_ICON]; dropFonts(); arrange(); changed(); }
     if (c >= M_SEE && c < M_SEE + 5) { L.see = sees[c - M_SEE]; for (auto b : L.boxes) paint(*b); changed(); }
 }
@@ -1326,7 +1326,7 @@ static LRESULT CALLBACK boxProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (!grab.moving && abs(q.x - grab.from.x) < D(*b, 8) && abs(q.y - grab.from.y) < D(*b, 8)) return 0; // a click with a hand that isn't quite still
             if (grab.item >= 0) { grab.down = false; ReleaseCapture(); dragItems(*b); return 0; }
             if (L.lock) return 0;
-            if (!grab.moving) { grab.moving = true; if (b->away) b->away = false; }
+            if (!grab.moving) { grab.moving = true; if (b->away) b->away = false; if (!grab.edges) for (auto o : L.boxes) if (o != b && o->wnd) order(o->wnd, b->wnd); } // the one in your hand is on top
             moveBox(*b, q); return 0;
         }
         TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0}; TrackMouseEvent(&t); // each time: sizing and dragging can make Windows forget it
