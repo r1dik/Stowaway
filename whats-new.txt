@@ -1,5 +1,5 @@
-0.5.0
-- Recently played on top: right-click a box's name and turn it on. Its top row then shows the games in that box you played last, as many as fit across. The box stays the same size, and each game still shows once.
-- Each box has its own switch, and it's off until you turn it on. Games you start from Steam itself count too.
-- Pick for me: hold your mouse over a box with games and press the dice at the top right. It suggests one, and you can play it or roll again.
-- Space check: in the menu of the icon by the clock, open Games and pick "Space check...". It lists each game's size, drive and when you last played it. Press a column's name to sort by it.
+0.6.0
+- Go back to an earlier layout: in the menu of the icon by the clock. Stowaway keeps how your boxes were on each of the last seven days you used it. Pick a day and the boxes and icons stand as they did then. What came since isn't lost, and how it was just before is in the same list, so you can undo it.
+- A mark when an update is out: the icon by the clock gets a small orange dot. For that Stowaway asks GitHub once a day for the newest version. You can turn that off in the same menu, and nothing is installed until you say so.
+- A box for two kinds of game at once, like online co-op with full controller support: under Games, "A box for a kind of game", pick "Two kinds at once...". It shows which games would move before you make it.
+- A box for two kinds comes before a box for only one of them, and each game still shows once. Your present boxes stay as they are until you make one.

@@ -1038,11 +1038,11 @@ static Str dayText(FILETIME f) { // "Today, 5:12 AM", "Wednesday, December 30, 1
     return (d == 0 ? L"Today" : d == 1 ? L"Yesterday" : Str(day)) + L", " + time;
 }
 static void findEarlier() { // only the ones that look different, from now and from each other
-    earlier.clear(); Strs looks = {lookOf(L)};
+    earlier.clear(); Strs seen_ = {lookOf(L)};
     for (auto& k : keptLayouts()) {
         std::string t; Layout l; if (!readFile(k.path, t) || !readLayout(wide(t), l)) continue;
-        int placed = 0; for (auto b : l.boxes) placed += !b->mon.empty() && b->kind != 'O'; Str s = lookOf(l); if (!placed || std::find(looks.begin(), looks.end(), s) != looks.end()) continue;
-        looks.push_back(s); earlier.push_back({k.path, dayText(k.at) + (k.why == 1 ? L", before you went back" : k.why == 2 ? L", before you started over" : L"") + L"\t" + num(placed) + (placed == 1 ? L" box" : L" boxes")});
+        int placed = 0; for (auto b : l.boxes) placed += !b->mon.empty() && b->kind != 'O'; Str s = lookOf(l); if (!placed || std::find(seen_.begin(), seen_.end(), s) != seen_.end()) continue;
+        seen_.push_back(s); earlier.push_back({k.path, dayText(k.at) + (k.why == 1 ? L", before you went back" : k.why == 2 ? L", before you started over" : L"") + L"\t" + num(placed) + (placed == 1 ? L" box" : L" boxes")});
     }
 }
 static void goBackTo(const Str& path) {

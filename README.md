@@ -1,6 +1,6 @@
 # Stowaway
 
-Boxes for the Windows desktop: games, programs, folders and files in named boxes, hidden and shown with a double click on the wallpaper. One small program, plain C++ and Windows calls, no packages. It goes online only when you press "Check for updates".
+Boxes for the Windows desktop: games, programs, folders and files in named boxes, hidden and shown with a double click on the wallpaper. One small program, plain C++ and Windows calls, no packages. It goes online only to ask GitHub for its own newest version: once a day, which can be switched off, and when you press "Check for updates".
 
 ## How it works
 
@@ -11,7 +11,9 @@ Boxes for the Windows desktop: games, programs, folders and files in named boxes
 - **Type to find** reads keys only while the key above has the boxes up, from the box that has the focus.
 - **Tabs** are boxes with the same number that share one place; only a menu choice joins them (or a drop, when that is switched on).
 - **Rules of the user's own** come before the built-in sorting, and never move something placed by hand (`ruleFits` in `model.cpp`).
-- **Check for updates** (`update.cpp`) asks GitHub for the newest release of this repository, only when it is picked in the menu. The download has to match the checksum GitHub gives for it, and is installed the way a copy started by hand is.
+- **Check for updates** (`update.cpp`) asks GitHub for the newest release of this repository. Once a day it does that by itself, a few minutes after the start at the earliest and never while a game fills the screen; all that comes of it is a dot on the icon by the clock. The request holds nothing but the version that asks, and "Show a mark when an update is out" switches it off. Downloading and installing happen only after a press. The download has to match the checksum GitHub gives for it, and is installed the way a copy started by hand is.
+- **Earlier layouts**: the first time each day, the layout is copied before it changes. Going back (`goBack` in `model.cpp`) puts boxes and icons where they were, keeps counts and settings like the key, and puts what came since in the same box, or where new things go. The layout of just before is kept as well.
+- **Two kinds at once**: a box whose role is `tag:Co-op|Action` takes the games that are both, before the boxes for one kind (`gameBox` in `model.cpp`).
 - **Recently played on top** is a switch for each box (`orderOf` in `model.cpp`). When a game was last played comes from Steam's own file for the account (`localconfig.vdf`, read only), from what Windows notes about games it saw running, and from what is opened in a box. While a box has it on, two places in the registry are watched for a game that starts. The times are kept in the layout file and go nowhere else.
 - **The dice** shows on boxes with two games or more while the mouse is over them. It suggests one by chance, and nothing starts until Play is pressed.
 - **The space check** (`space.cpp`) is a window of its own in the short-lived second copy. Sizes are Steam's own numbers; for other shops it adds up the files. What can't be known says so, and nothing is ever removed.
@@ -21,7 +23,7 @@ Boxes for the Windows desktop: games, programs, folders and files in named boxes
 - **Games** come from the lists that Steam, Epic, GOG, Xbox and Windows keep on the PC (`games.cpp`), what kind they are from Steam's own notes (`steamtags.cpp`).
 - **Screens** are remembered by name. When one is off, its boxes borrow a spot elsewhere and go back later (`placeAll` in `model.cpp`).
 
-The layout is kept in `%LOCALAPPDATA%\Stowaway\layout.txt`, with a copy for each of the last seven days it was used.
+The layout is kept in `%LOCALAPPDATA%\Stowaway\layout.txt`, with a copy for each of the last seven days it was used, one from the last start and up to three from before going back to an earlier one.
 
 ## Building and testing
 
