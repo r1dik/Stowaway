@@ -58,6 +58,23 @@ Strs xboxFolders() {
     return out;
 }
 
+long long nowSeconds() { FILETIME f; GetSystemTimeAsFileTime(&f); return (long long)((((ULONGLONG)f.dwHighDateTime << 32 | f.dwLowDateTime) - 116444736000000000ull) / 10000000); }
+static long long when(long long t) { return t > 1000000000 && t <= nowSeconds() + 86400 ? t : 0; } // anything else is no time at which a game was played
+
+// Steam keeps a file for each account with, among much else, a block for each game: "730" { "LastPlayed" "1700000000" ... }
+void steamPlayed(const std::string& t, std::vector<std::pair<Str, long long>>& out) {
+    std::vector<std::string> in; std::string name; bool have = false;
+    for (size_t i = 0; i < t.size(); i++) {
+        if (t[i] == '{') { in.push_back(name); have = false; continue; }
+        if (t[i] == '}') { if (!in.empty()) in.pop_back(); have = false; continue; }
+        if (t[i] != '"') continue;
+        std::string s; for (i++; i < t.size() && t[i] != '"'; i++) { if (t[i] == '\\' && i + 1 < t.size()) i++; if (s.size() < 64) s += t[i]; }
+        if (!have) { name = s; have = true; continue; }
+        have = false; if (in.empty() || in.back().empty() || in.back().find_first_not_of("0123456789") != std::string::npos || _stricmp(name.c_str(), "LastPlayed")) continue;
+        if (long long at = when(_atoi64(s.c_str()))) out.push_back({wide(in.back()), at});
+    }
+}
+
 static Str cleanName(const Str& s) {
     Str o; for (wchar_t c : s) if (c >= 32 && c != 127 && c != 0x2122 && c != 0xAE && c != 0xA9) o += c;
     return trim(o.substr(0, 80));
@@ -209,13 +226,20 @@ std::vector<Found> findGames(const Strs& startMenu, const std::vector<Found>& kn
             if (id[0] == L"228980" || id[0] == L"431960" || has(name[0], L"Dedicated Server") || has(name[0], L"Soundtrack") || starts(name[0], L"SteamVR") || starts(name[0], L"Proton ") || starts(name[0], L"Steam Linux Runtime")) { seen.steamPrograms.push_back(id[0]); continue; } // shared parts, and programs like Wallpaper Engine
             Str d = apps + L"\\common\\" + dir[0];
             if (!isDir(d)) continue; // still waiting to be downloaded
-            add({L"steam:" + id[0], L"steam", name[0], L"steam://rungameid/" + id[0], L"", d, {}}, [&] {
+            Strs at = steamValues(t, "LastPlayed"); long long last = at.empty() ? 0 : when(_wtoi64(at[0].c_str()));
+            add({L"steam:" + id[0], L"steam", name[0], L"steam://rungameid/" + id[0], L"", d, {}, {}, last}, [&] {
                 Str key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App " + id[0], p = regText(HKEY_LOCAL_MACHINE, key.c_str(), L"DisplayIcon");
                 if (p.size() > 2 && p[0] == '"') p = p.substr(1, p.find('"', 1) - 1);
                 return isFile(p) ? p : pickExe(name[0], d);
             });
         }
         seen.notes.push_back(L"  " + lib + L": " + num((long long)files.size()) + L" installed, " + num((long long)(out.size() - had)) + L" of them games");
+    }
+    if (!steam.empty()) { // when they were last played, here or on another PC
+        std::vector<std::pair<Str, long long>> v; int files = 0, known_ = 0;
+        for (auto& a : listDir(steam + L"\\userdata\\*", true)) { std::string t; if (readFile(steam + L"\\userdata\\" + a + L"\\config\\localconfig.vdf", t, 64 << 20)) { files++; steamPlayed(t, v); } }
+        for (auto& g : out) { for (auto& p : v) if (g.key.compare(6, Str::npos, p.first) == 0) g.last = std::max(g.last, p.second); known_ += g.last != 0; }
+        seen.notes.push_back(L"  when they were last played: known for " + num(known_) + L" of " + num((long long)out.size()) + L", " + num(files) + L" account" + (files == 1 ? L"" : L"s") + L" read");
     }
     { // what kind of games they are
         std::vector<uint32_t> ids; for (auto& g : out) ids.push_back(wcstoul(g.key.c_str() + 6, nullptr, 10));
@@ -304,12 +328,22 @@ Strs playedGames() { // programs that Windows has seen running as games
     return out;
 }
 
+std::vector<Played> playedTimes() {
+    std::vector<Played> out;
+    eachRegKey(HKEY_CURRENT_USER, L"System\\GameConfigStore\\Children", 0, [&](const Str&, HKEY k) {
+        Str p = regText(k, L"MatchedExeFullPath"); ULONGLONG t = 0; DWORD n = sizeof t;
+        if (!ends(p, L".exe") || RegQueryValueExW(k, L"LastAccessed", nullptr, nullptr, (BYTE*)&t, &n) || n != sizeof t || t < 116444736000000000ull) return;
+        if (long long at = when((long long)((t - 116444736000000000ull) / 10000000))) out.push_back({p, L"", at});
+    });
+    return out;
+}
+
 static const wchar_t* const gameFolders[] = {L"\\steamapps\\common\\", L"\\xboxgames\\", L"\\gog galaxy\\games\\", L"\\gog games\\", L"\\riot games\\", L"\\battlestate games\\", L"\\ea games\\", L"\\origin games\\", L"\\ubisoft game launcher\\games\\", L"\\rockstar games\\", L"\\world of warcraft", L"\\diablo", L"\\overwatch", L"\\hearthstone", L"\\starcraft", L"\\call of duty", L"\\runelite\\", L"\\jagex launcher\\", L"\\curseforge minecraft", L"\\minecraft launcher\\"};
 static const wchar_t* const launchers[] = {L"steam.exe", L"epicgameslauncher.exe", L"battle.net.exe", L"battle.net launcher.exe", L"galaxyclient.exe", L"eadesktop.exe", L"ealauncher.exe", L"ubisoftconnect.exe", L"upc.exe", L"playnite.desktopapp.exe"};
 static const wchar_t* const notPlayed[] = {L"chrome.exe", L"msedge.exe", L"firefox.exe", L"brave.exe", L"opera.exe", L"vlc.exe", L"spotify.exe", L"discord.exe", L"obs64.exe", L"wallpaper64.exe", L"wallpaper32.exe", L"commandcenter.exe", L"claude.exe", L"explorer.exe", L"blender.exe", L"code.exe"};
 
 // What an icon on the desktop is. target and args are what a shortcut points at, or an address.
-Sorted sortOf(const Str& path, const Str& target, const Str& args, bool folder, const std::vector<Found>& games, const Strs& played, const Str& icon) {
+static Sorted kindOf(const Str& path, const Str& target, const Str& args, bool folder, const std::vector<Found>& games, const Strs& played, const Str& icon) {
     Sorted s; Str t = lower(target), a = lower(args), exe = baseName(t);
     if (folder) { s.kind = L"folder"; return s; }
     auto game = [&](const Str& key, const Str& shop) { s.kind = L"game"; s.key = key; s.shop = shop; };
@@ -363,5 +397,12 @@ Sorted sortOf(const Str& path, const Str& target, const Str& args, bool folder, 
     bool program = ends(t, L".exe") || ends(t, L".msc") || ends(t, L".bat") || ends(t, L".cmd") || ends(path, L".appref-ms") || has(t, L"!") || (starts(t, L"::{") && ends(path, L".lnk"));
     s.kind = program ? L"program" : L"file";
     if (program) s.dead = isGone(target);
+    return s;
+}
+Sorted sortOf(const Str& path, const Str& target, const Str& args, bool folder, const std::vector<Found>& games, const Strs& played, const Str& icon) {
+    Sorted s = kindOf(path, target, args, folder, games, played, icon); if (s.kind != L"game") return s;
+    if (!s.key.empty()) { s.play = L"?"; for (auto& g : games) if (g.key == s.key && !g.dir.empty()) s.play = g.dir; return s; }
+    Str exe = lower(baseName(target)); bool tool = looksLikeTool(target) || starts(target, L"shell:") || target.empty(); for (auto w : launchers) tool |= exe == w;
+    if (!tool || has(lower(args), L"--launch-product=")) s.play = target; // Riot's games all start through its own program
     return s;
 }

@@ -141,7 +141,7 @@ static void scan() {
     std::vector<Found> games = findGames(menu, known);
     Strs played = playedGames();
     Str out;
-    for (auto& g : games) { Str tags; for (auto& t : g.tags) tags += (tags.empty() ? L"" : L"|") + t; out += L"game\t" + escape(g.key) + L"\t" + g.shop + L"\t" + escape(g.name) + L"\t" + escape(g.run) + L"\t" + escape(g.icon) + L"\t" + escape(g.dir) + L"\t" + tags + L"\n"; }
+    for (auto& g : games) { Str tags; for (auto& t : g.tags) tags += (tags.empty() ? L"" : L"|") + t; out += L"game\t" + escape(g.key) + L"\t" + g.shop + L"\t" + escape(g.name) + L"\t" + escape(g.run) + L"\t" + escape(g.icon) + L"\t" + escape(g.dir) + L"\t" + tags + L"\t" + num(g.last) + L"\n"; }
     Strs others;
     for (auto& l : desk) {
         Strs f = split(l, '\t'); Str path = unescape(f[2]), target, args, icon; bool folder = false;
@@ -155,7 +155,7 @@ static void scan() {
             for (auto& g : games) if (!n.empty() && plain(g.name) == n) to += L"; A GAME FROM " + g.shop + L" HAS THE SAME NAME";
             others.push_back(L"  " + baseName(path) + L": " + to);
         }
-        out += L"desk\t" + f[1] + L"\t" + s.kind + L"\t" + escape(s.key) + L"\t" + num(s.dead) + L"\t" + s.shop + L"\n";
+        out += L"desk\t" + f[1] + L"\t" + s.kind + L"\t" + escape(s.key) + L"\t" + num(s.dead) + L"\t" + s.shop + L"\t" + escape(s.play) + L"\n";
     }
     for (auto& l : links) out += L"link\t" + l + L"\t" + num(isGone(unescape(l))) + L"\n";
     if (!others.empty()) seen.notes.push_back(L"Shortcuts that belong to no game found here:"); seen.notes.insert(seen.notes.end(), others.begin(), others.end());

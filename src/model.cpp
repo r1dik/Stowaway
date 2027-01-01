@@ -111,10 +111,10 @@ Str writeLayout(const Layout& l) {
     for (auto& g : l.gone) o += L"gone\t" + escape(g) + L"\r\n";
     for (auto b : l.boxes) {
         o += L"box\t" + num(b->id) + L"\t" + b->kind + L"\t" + escape(b->role) + L"\t" + num(b->color) + L"\t" + num(b->rolled) + L"\t" + num(b->keep) + L"\t"
-           + fixed(b->x) + L"\t" + fixed(b->y) + L"\t" + fixed(b->w) + L"\t" + fixed(b->h) + L"\t" + escape(b->mon) + L"\t" + escape(b->title) + L"\t" + escape(b->path) + L"\t" + num(b->byUse) + L"\t" + num(b->tab) + L"\t" + num(b->front) + L"\r\n";
+           + fixed(b->x) + L"\t" + fixed(b->y) + L"\t" + fixed(b->w) + L"\t" + fixed(b->h) + L"\t" + escape(b->mon) + L"\t" + escape(b->title) + L"\t" + escape(b->path) + L"\t" + num(b->byUse) + L"\t" + num(b->tab) + L"\t" + num(b->front) + L"\t" + num(b->recent) + L"\r\n";
         if (b->kind == 'F') continue;
         for (auto& i : b->items)
-            o += L"item\t" + Str(1, i.kind) + L"\t" + num(i.hand) + L"\t" + num(i.seen) + L"\t" + escape(i.id) + L"\t" + escape(i.name) + L"\t" + escape(i.run) + L"\t" + escape(i.icon) + L"\t" + escape(i.shop) + L"\t" + num(i.used) + L"\r\n";
+            o += L"item\t" + Str(1, i.kind) + L"\t" + num(i.hand) + L"\t" + num(i.seen) + L"\t" + escape(i.id) + L"\t" + escape(i.name) + L"\t" + escape(i.run) + L"\t" + escape(i.icon) + L"\t" + escape(i.shop) + L"\t" + num(i.used) + L"\t" + num(i.last) + L"\r\n";
     }
     for (auto& r : l.rules) o += L"rule\t" + Str(1, r.kind) + L"\t" + num(r.box) + L"\t" + escape(r.text) + L"\r\n";
     return o + L"end\r\n";
@@ -147,11 +147,11 @@ bool readLayout(const Str& text, Layout& l) {
             if (id > 0) { bool used = false; for (auto o : l.boxes) used |= o != b && o->id == id; if (!used) b->id = id; }
             b->color = (int)limited(f[4], 0, 63); b->rolled = f[5] == L"1"; b->keep = f[6] == L"1";
             b->x = limited(f[7], -20000, 20000); b->y = limited(f[8], -20000, 20000); b->w = limited(f[9], 60, 8000); b->h = limited(f[10], 28, 8000);
-            b->mon = unescape(f[11]); b->path = unescape(f[13]); b->byUse = f.size() > 14 && f[14] == L"1"; if (f.size() > 16) { b->tab = std::max(0, _wtoi(f[15].c_str())); b->front = f[16] == L"1"; }
+            b->mon = unescape(f[11]); b->path = unescape(f[13]); b->byUse = f.size() > 14 && f[14] == L"1"; if (f.size() > 16) { b->tab = std::max(0, _wtoi(f[15].c_str())); b->front = f[16] == L"1"; } b->recent = f.size() > 17 && f[17] == L"1";
             if (b->kind == 'R') for (auto o : l.boxes) if (o != b && o->kind == 'R') { b->kind = 'N'; break; }
         } else if (f[0] == L"item" && b && f.size() > 8 && f[1].size() == 1 && wcschr(L"DPSLG", f[1][0])) {
             Item i; i.kind = f[1][0]; i.hand = f[2] == L"1"; i.seen = _wtoi(f[3].c_str());
-            i.id = unescape(f[4]); i.name = unescape(f[5]); i.run = unescape(f[6]); i.icon = unescape(f[7]); i.shop = unescape(f[8]); i.used = f.size() > 9 ? std::max(0, _wtoi(f[9].c_str())) : 0;
+            i.id = unescape(f[4]); i.name = unescape(f[5]); i.run = unescape(f[6]); i.icon = unescape(f[7]); i.shop = unescape(f[8]); i.used = f.size() > 9 ? std::max(0, _wtoi(f[9].c_str())) : 0; i.last = f.size() > 10 ? std::max(0LL, _wtoi64(f[10].c_str())) : 0;
             i.here = i.kind == 'L' || i.kind == 'G';
             Str key = lower(Str(1, i.kind) + i.id);
             if (i.id.empty() || std::find(have.begin(), have.end(), key) != have.end()) continue;
@@ -321,6 +321,30 @@ bool sortByUse(Box& b) {
     std::stable_sort(b.items.begin(), b.items.end(), more); return true; // as often: the order they had
 }
 
+bool rankPlayed(Box& b) {
+    std::vector<Item*> v; for (auto& i : b.items) if (i.here && i.last) v.push_back(&i);
+    std::stable_sort(v.begin(), v.end(), [](const Item* a, const Item* c) { return a->last > c->last; });
+    std::vector<int> was; for (auto& i : b.items) { was.push_back(i.rank); i.rank = 0; }
+    for (size_t n = 0; n < v.size(); n++) v[n]->rank = (int)n + 1;
+    for (size_t n = 0; n < was.size(); n++) if (was[n] != b.items[n].rank) return true;
+    return false;
+}
+int topRow(const Box& b, int cols) { int n = 0; if (b.recent) for (auto& i : b.items) n += i.here && i.rank; return std::min(n, cols); }
+std::vector<int> orderOf(const Box& b, int cols) {
+    std::vector<int> v, rest; for (size_t n = 0; n < b.items.size(); n++) if (b.items[n].here) (b.recent && b.items[n].rank ? v : rest).push_back((int)n);
+    std::sort(v.begin(), v.end(), [&](int a, int c) { return b.items[a].rank != b.items[c].rank ? b.items[a].rank < b.items[c].rank : a < c; });
+    if ((int)v.size() > cols) { rest.insert(rest.end(), v.begin() + cols, v.end()); v.resize(cols); std::sort(rest.begin(), rest.end()); } // each game shows once
+    v.insert(v.end(), rest.begin(), rest.end()); return v;
+}
+bool notePlayed(Layout& l, const std::vector<Played>& v) {
+    bool any = false;
+    for (auto b : l.boxes) if (b->kind != 'F') for (auto& i : b->items) for (auto& p : v) {
+        if (i.play.empty() || p.at <= i.last || !(p.key.empty() ? same(p.exe, i.play) || inside(p.exe, i.play) : p.key == i.key)) continue;
+        i.last = p.at; any = true;
+    }
+    return any;
+}
+
 static void dropEmptyGames(Layout& l) {
     if (!l.split) return;
     if (Box* g = l.byRole(L"games")) if (g->items.empty()) { l.boxes.erase(std::find(l.boxes.begin(), l.boxes.end(), g)); delete g; }
@@ -343,21 +367,21 @@ void sortDesktop(Layout& l, const std::vector<std::pair<Str, Sorted>>& desk, con
             i.here = false;
             Str t = tokenOf(i);
             for (size_t k = 0; k < now.size(); k++)
-                if (!placed[k] && now[k].first == t) { placed[k] = i.here = true; i.seen = day; i.dead = now[k].second->dead; i.shop = now[k].second->shop; break; }
+                if (!placed[k] && now[k].first == t) { placed[k] = i.here = true; i.seen = day; i.dead = now[k].second->dead; i.shop = now[k].second->shop; if (looked) { i.key = now[k].second->key; i.play = now[k].second->play; } break; }
         }
     }
     // A new shortcut to a game that already has an icon of ours takes that icon's place.
     for (size_t k = 0; k < now.size(); k++) {
         if (placed[k]) continue;
-        Item i; i.kind = desk[k].first[0]; i.id = desk[k].first.substr(2); i.seen = day; i.dead = now[k].second->dead; i.shop = now[k].second->shop;
+        Item i; i.kind = desk[k].first[0]; i.id = desk[k].first.substr(2); i.seen = day; i.dead = now[k].second->dead; i.shop = now[k].second->shop; i.key = now[k].second->key; i.play = now[k].second->play;
         bool done = false;
         if (!now[k].second->key.empty())
-            for (auto b : l.boxes) for (auto& g : b->items) if (!done && g.kind == 'G' && g.hand && g.id == now[k].second->key) { i.hand = true; i.used = g.used; g = i; done = true; }
+            for (auto b : l.boxes) for (auto& g : b->items) if (!done && g.kind == 'G' && g.hand && g.id == now[k].second->key) { i.hand = true; i.used = g.used; i.last = g.last; g = i; done = true; }
         if (!done) l.rest()->items.push_back(std::move(i));
     }
     // Games.
     if (looked && !l.mended && l.games && !l.split) adoptGames(l);
-    std::vector<std::pair<Str, int>> counts; // how often a game was opened goes along to its new shortcut
+    struct Count { Str first; int second; long long last; }; std::vector<Count> counts; // how often a game was opened goes along to its new shortcut
     if (looked) {
         // Where the user put our icon for a game, its own shortcut goes once it turns out to be the same
         // game, unless that one was put somewhere by hand as well.
@@ -368,7 +392,7 @@ void sortDesktop(Layout& l, const std::vector<std::pair<Str, Sorted>>& desk, con
                 Box* o = nullptr; size_t m = 0; bool hand = false;
                 for (auto x : l.boxes) if (x->kind != 'F') for (size_t k = 0; k < x->items.size(); k++) if (x->items[k].here && tokenOf(x->items[k]) == d.first) { hand = x->items[k].hand; o = x; m = k; }
                 if (!o || hand) break;
-                Item i = std::move(o->items[m]); i.hand = true; i.used += b->items[n].used; b->items[n] = std::move(i); o->items.erase(o->items.begin() + m); if (o == b && m < n) n--;
+                Item i = std::move(o->items[m]); i.hand = true; i.used += b->items[n].used; i.last = std::max(i.last, b->items[n].last); b->items[n] = std::move(i); o->items.erase(o->items.begin() + m); if (o == b && m < n) n--;
                 break;
             }
         }
@@ -379,8 +403,8 @@ void sortDesktop(Layout& l, const std::vector<std::pair<Str, Sorted>>& desk, con
                 const Found* f = nullptr;
                 for (auto& g : games) if (g.key == i.id) f = &g;
                 i.here = f != nullptr;
-                if (f) { i.seen = day; i.shop = f->shop; i.run = f->run; i.dir = f->dir; if (!f->tags.empty()) i.tags = f->tags; if (i.name.empty()) i.name = f->name; if (i.icon != f->icon) { i.icon = f->icon; i.askedPx = 0; } }
-                if (i.used && isCovered(i.id)) counts.push_back({i.id, i.used});
+                if (f) { i.seen = day; i.shop = f->shop; i.run = f->run; i.dir = i.play = f->dir; i.key = i.id; if (!f->tags.empty()) i.tags = f->tags; if (i.name.empty()) i.name = f->name; if (i.icon != f->icon) { i.icon = f->icon; i.askedPx = 0; } }
+                if ((i.used || i.last) && isCovered(i.id)) counts.push_back({i.id, i.used, i.last});
                 if (isCovered(i.id) || (!l.games && !i.hand)) b->items.erase(b->items.begin() + n);
             }
         if (l.games) for (auto& g : games) {
@@ -388,7 +412,7 @@ void sortDesktop(Layout& l, const std::vector<std::pair<Str, Sorted>>& desk, con
             bool have = false;
             for (auto b : l.boxes) for (auto& i : b->items) have |= i.kind == 'G' && i.id == g.key;
             if (have) continue;
-            Item i; i.kind = 'G'; i.id = g.key; i.name = g.name; i.run = g.run; i.icon = g.icon; i.shop = g.shop; i.dir = g.dir; i.seen = day;
+            Item i; i.kind = 'G'; i.id = g.key; i.name = g.name; i.run = g.run; i.icon = g.icon; i.shop = g.shop; i.dir = i.play = g.dir; i.key = g.key; i.seen = day;
             i.tags = g.tags; gameBox(l, g.shop, g.tags)->items.push_back(std::move(i));
         }
     }
@@ -403,7 +427,7 @@ void sortDesktop(Layout& l, const std::vector<std::pair<Str, Sorted>>& desk, con
             if (!i.here && day - i.seen > remember) { b->items.erase(b->items.begin() + n); continue; }
             Box* to = b;
             Str kind = i.kind == 'G' ? L"game" : L"", t = tokenOf(i);
-            for (auto& d : now) if (d.first == t) { kind = d.second->kind; for (auto& c : counts) if (c.first == d.second->key) { i.used += c.second; c.second = 0; } }
+            for (auto& d : now) if (d.first == t) { kind = d.second->kind; for (auto& c : counts) if (c.first == d.second->key) { i.used += c.second; i.last = std::max(i.last, c.last); c.second = 0; } }
             if (looked && !l.mended && b->kind == 'R' && kind == L"game") i.hand = false; // 0.1.0 could leave games here for good
             if (kind == L"game" && looked && i.kind != 'G') for (auto& d : now) if (d.first == t) for (auto& g : games) if (g.key == d.second->key && !g.tags.empty()) i.tags = g.tags;
             if (!i.hand && i.here && i.kind != 'L') {
@@ -424,7 +448,10 @@ void sortDesktop(Layout& l, const std::vector<std::pair<Str, Sorted>>& desk, con
     }
     for (auto& m : moves) if (Box* b = l.byId(m.to)) b->items.push_back(std::move(m.i));
     for (auto b : l.boxes) if (!b->role.empty() && !moves.empty()) sortByName(*b);
-    if (looked) l.mended = true;
+    if (looked) { // what the shops themselves know about when a game was last played
+        l.mended = true;
+        for (auto b : l.boxes) if (b->kind != 'F') for (auto& i : b->items) if (!i.key.empty() && !i.play.empty()) for (auto& g : games) if (g.key == i.key) i.last = std::max(i.last, g.last);
+    }
     // A loose icon whose file is gone leaves nothing to show.
     dropEmptyGames(l);
 }

@@ -1,4 +1,2 @@
 first
-xbox
-hands
-menu
+played

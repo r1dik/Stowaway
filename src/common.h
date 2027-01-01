@@ -68,10 +68,13 @@ struct Item {
     bool hand = false; // the user put it where it is, so nothing moves it by itself
     int seen = 0;      // the day it was last there; one that is gone stays remembered for a while
     int used = 0;      // how often it was opened from a box
+    long long last = 0; // a game: when it was last played, in seconds since 1970; 0 when nobody knows
 
     bool here = true, folder = false, dead = false, sorted = false;
     Str shop;          // for a game: steam, epic, gog, xbox, other
     Str dir;           // for a game: its folder
+    Str key, play;     // what a shortcut stands for, like "steam:730", and what runs when it is played: a folder or a program; nothing for a launcher
+    int rank = 0;      // 1 was played last, 2 the one before; 0 never, as far as anyone knows
     Strs tags;         // for a Steam game: what kind it is
     int askedPx = 0, w = 0, h = 0;
     std::vector<uint32_t> px;
@@ -84,7 +87,7 @@ struct Box {
     Str role;               // games, steam, epic, gog, xbox, other, programs, folders or nothing
     Str title;
     int color = 0;
-    bool rolled = false, keep = false, byUse = false; // byUse: what is opened most comes first
+    bool rolled = false, keep = false, byUse = false, recent = false; // byUse: what is opened most comes first; recent: the top row holds the games played last
     Str mon;                // the screen it lives on
     double x = 0, y = 0, w = 340, h = 260; // from that screen's top left, in units of 1/96 inch
     Str path;               // F: the folder
@@ -153,13 +156,18 @@ struct DoubleClick {        // two presses close together in time and place
 };
 
 // What a look at the desktop and the shops found.
-struct Found { Str key, shop, name, run, icon, dir; Strs tags; Strs also; }; // also: other ways a shortcut can name it, in lower case
-struct Sorted { Str kind; Str key; bool dead = false; Str shop; }; // kind: game, program, folder, file
+struct Found { Str key, shop, name, run, icon, dir; Strs tags; Strs also; long long last = 0; }; // also: other ways a shortcut can name it, in lower case
+struct Sorted { Str kind; Str key; bool dead = false; Str shop; Str play; }; // kind: game, program, folder, file
 // Puts new icons where they belong and takes away games that are no longer installed.
 void sortDesktop(Layout& l, const std::vector<std::pair<Str, Sorted>>& desk, const std::vector<Found>& games, bool looked, int day);
 void splitGames(Layout& l, bool split, int day);
 bool tagBox(Layout& l, const Str& tag, bool on, int from = 0); // a box for one kind of game, like co-op; from: the box whose menu it was picked in
 bool sortByUse(Box& b);     // true when something moved
+bool rankPlayed(Box& b);    // true when the order of what was played last changed
+std::vector<int> orderOf(const Box& b, int cols); // the items that are there, as they show in a box this many icons wide
+int topRow(const Box& b, int cols); // how many of them stand there because they were played last
+struct Played { Str exe, key; long long at; }; // a program that ran as a game, or a game by its shop's number
+bool notePlayed(Layout& l, const std::vector<Played>& v); // true when one of them is in a box and wasn't known yet
 extern const wchar_t* const shopNames[][2];
 
 // ---- games (games.cpp)
@@ -175,6 +183,9 @@ struct Seen { bool steam = false, epic = false; Strs steamIds, steamPrograms; st
 extern Seen seen;
 extern Str steamNotes;                              // how Steam's notes on the games were read, for the report
 Strs playedGames();
+std::vector<Played> playedTimes();                  // when Windows last saw them run
+void steamPlayed(const std::string& text, std::vector<std::pair<Str, long long>>& out); // from Steam's own notes for one account
+long long nowSeconds();
 std::vector<Strs> steamTags(const Str& steam, const std::vector<uint32_t>& ids); // (steamtags.cpp)
 int steamShard(uint32_t id);
 const std::vector<Str>& featureNames();

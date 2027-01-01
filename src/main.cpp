@@ -6,7 +6,7 @@
 #include <shobjidl.h>
 #include <shellscalingapi.h>
 
-enum { T_SAVE = 1, T_DESK, T_SHOP, T_SCREENS, T_FIND, T_FADE, T_OPEN, T_SHUT, T_ICONS, T_LIFT, T_LOOK, T_UP, T_EARLY, T_FOLD, T_TRAY };
+enum { T_SAVE = 1, T_DESK, T_SHOP, T_SCREENS, T_FIND, T_FADE, T_OPEN, T_SHUT, T_ICONS, T_LIFT, T_LOOK, T_UP, T_EARLY, T_FOLD, T_TRAY, T_PLAYED };
 static const double TITLE = 30, PAD = 8, REACH = 8;
 static const uint32_t palette[] = {0x6C8CFF, 0x35C7B0, 0xF2B134, 0xF2726B, 0xA889F5, 0x72C86B, 0xEC7FB4, 0xA6ADBB};
 static const wchar_t* const colorNames[] = {L"Blue", L"Teal", L"Amber", L"Coral", L"Violet", L"Green", L"Pink", L"Grey"};
@@ -70,10 +70,9 @@ static bool find(const Str& key, Box** box, int* at) {
     for (auto b : L.boxes) if (b->kind != 'F') for (size_t n = 0; n < b->items.size(); n++) if (keyOf(b->items[n]) == key) { *box = b; *at = (int)n; return true; }
     return false;
 }
-static std::vector<int> shown(const Box& b) { // the ones that are really there, in order
-    std::vector<int> v; for (size_t n = 0; n < b.items.size(); n++) if (b.items[n].here) v.push_back((int)n);
-    return v;
-}
+static int cellW(); static void byUse(); static void played();
+static int colsOf(const Box& b) { return std::max(1, std::max(1, (int)(b.rc.right - b.rc.left) - 2 * (b.kind == 'O' ? 0 : D(b, PAD))) / D(b, cellW())); }
+static std::vector<int> shown(const Box& b) { return orderOf(b, b.recent ? colsOf(b) : 0); } // the ones that are really there, in order
 
 // ---- work for the other process
 
@@ -228,8 +227,8 @@ static void scan(bool now_) { // now_: someone is waiting for it, so not in the 
             if (f[0] == L"end") whole = true;
             if (f[0] == L"link" && f.size() > 2) { Str id = unescape(f[1]); for (auto b : L.boxes) for (auto& i : b->items) if (i.kind == 'L' && i.id == id) i.dead = f[2] == L"1"; }
             if (f[0] == L"note" && f.size() > 1) notes.push_back(unescape(f[1]));
-            if (f[0] == L"game" && f.size() > 6) games.push_back({unescape(f[1]), f[2], unescape(f[3]), unescape(f[4]), unescape(f[5]), unescape(f[6]), f.size() > 7 && !f[7].empty() ? split(f[7], '|') : Strs()});
-            if (f[0] == L"desk" && f.size() > 5) { Str t = unescape(f[1]); for (auto& n : then) if (n.first == t) n.second = {f[2], unescape(f[3]), f[4] == L"1", f[5]}; }
+            if (f[0] == L"game" && f.size() > 6) games.push_back({unescape(f[1]), f[2], unescape(f[3]), unescape(f[4]), unescape(f[5]), unescape(f[6]), f.size() > 7 && !f[7].empty() ? split(f[7], '|') : Strs(), {}, f.size() > 8 ? _wtoi64(f[8].c_str()) : 0});
+            if (f[0] == L"desk" && f.size() > 5) { Str t = unescape(f[1]); for (auto& n : then) if (n.first == t) n.second = {f[2], unescape(f[3]), f[4] == L"1", f[5], f.size() > 6 ? unescape(f[6]) : L""}; }
         }
         if (whole) { // how many games there are of each kind, for the menu
             kinds.clear(); lookNotes = notes;
@@ -242,7 +241,7 @@ static void scan(bool now_) { // now_: someone is waiting for it, so not in the 
         if (Box* b = L.byId(newKind)) if (!shown(*b).empty()) b->mon.clear(); // now its size is known
         if (whole) newKind = 0;
         std::vector<std::pair<Str, Sorted>> names; listDesk(names);
-        settle(); arrange(); changed();
+        settle(); arrange(); played(); changed();
         if (scanAgain) { scanAgain = false; SetTimer(mainWnd, T_DESK, 200, nullptr); }
     }) != 0;
     if (!scanning && !looked) { sortDesktop(L, now, {}, false, today()); looked = counted = true; settle(); arrange(); }
@@ -321,8 +320,21 @@ static void watch() { // keeps the set of watched folders in step with the boxes
         if (watchOn(w)) watches.push_back(w); else { CloseHandle(h); delete w; }
     }
 }
-static HKEY regKeys[3]; static HANDLE regEvents[3]; // Windows' lists of installed programs
-static void watchReg(int n) { RegNotifyChangeKeyValue(regKeys[n], TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_THREAD_AGNOSTIC, regEvents[n], TRUE); }
+enum { REGS = 3, REGALL = 5 };
+static HKEY regKeys[REGALL]; static HANDLE regEvents[REGALL]; // Windows' lists of installed programs; then Steam's note on what runs now, and Windows' own on games
+static void watchReg(int n) { RegNotifyChangeKeyValue(regKeys[n], n != 3, (n < REGS ? REG_NOTIFY_CHANGE_NAME : REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET) | REG_NOTIFY_THREAD_AGNOSTIC, regEvents[n], TRUE); }
+static bool anyRecent() { for (auto b : L.boxes) if (b->recent) return true; return false; }
+static void watchPlayed() { // only while a box shows what was played last
+    static const wchar_t* const at[] = {L"Software\\Valve\\Steam", L"System\\GameConfigStore\\Children"};
+    if (anyRecent()) for (int n = REGS; n < REGALL; n++) if (!regKeys[n] && !RegOpenKeyExW(HKEY_CURRENT_USER, at[n - REGS], 0, KEY_NOTIFY, &regKeys[n])) watchReg(n);
+}
+static void played() { // looks at what has run as a game since the last time
+    if (!anyRecent()) return;
+    std::vector<Played> v = playedTimes(); DWORD steam = regNum(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"RunningAppID", 0);
+    if (steam) v.push_back({L"", L"steam:" + num(steam), nowSeconds()});
+    if (notePlayed(L, v)) changed();
+    byUse();
+}
 
 // ---- the desktop below
 
@@ -486,7 +498,7 @@ struct Grid { int icon, title, pad, cw, ch, cols, x0, y0, view, all; };
 static Grid gridOf(const Box& b) {
     Grid g; int w = b.rc.right - b.rc.left, h = b.rc.bottom - b.rc.top; int n = (int)shown(b).size();
     g.icon = D(b, L.icon); g.title = b.kind == 'O' ? 0 : D(b, TITLE); g.pad = b.kind == 'O' ? 0 : D(b, PAD); g.ch = D(b, cellH());
-    int room = std::max(1, w - 2 * g.pad); g.cols = std::max(1, room / D(b, cellW()));
+    int room = std::max(1, w - 2 * g.pad); g.cols = colsOf(b);
     g.cw = room / g.cols; g.x0 = g.pad + (room - g.cw * g.cols) / 2; g.y0 = g.title + g.pad / 2;
     g.view = std::max(0, h - g.y0 - g.pad / 2); g.all = (n + g.cols - 1) / g.cols * g.ch;
     return g;
@@ -566,6 +578,9 @@ static void paint(Box& b) {
     }
     if (!closed(b)) {
         RECT clip = b.kind == 'O' ? all : RECT{0, g.title, w, h - D(b, 2)};
+        if (int top = b.recent ? topRow(b, g.cols) : 0) { // a band behind what was played last
+            RECT r = cellOf(b, g, 0), k; r.right = cellOf(b, g, top - 1).right; if (IntersectRect(&k, &r, &clip)) c.round(k, EqualRect(&k, &r) ? D(b, 7) : 0, tint, 34);
+        }
         for (size_t n = 0; n < list.size(); n++) { RECT r = cellOf(b, g, (int)n); if (r.bottom > clip.top && r.top < clip.bottom) drawItem(c, b, b.items[list[n]], r, b.hot == (int)n, clip, 255); }
         if (list.empty() && b.kind != 'O') c.text(b.kind == 'F' ? (isDir(b.path) ? L"This folder is empty" : L"This folder isn't there right now") : starts(b.role, L"tag:") ? emptyKind() : L"Drag things here", {g.pad, g.title, w - g.pad, h}, fontOf(D(b, 12), FW_NORMAL), starts(b.role, L"tag:") ? DT_CENTER | DT_WORDBREAK : DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, 0xFFFFFF, 110, false, clip);
         if (dropBox == &b && dropAt >= 0 && b.kind != 'F') {
@@ -601,7 +616,7 @@ static void put(Box& b) {
     if (v != (IsWindowVisible(b.wnd) != 0)) ShowWindow(b.wnd, v ? SW_SHOWNOACTIVATE : SW_HIDE);
 }
 static void byUse() { // the most used come first, but never while the mouse is on that box
-    for (auto b : L.boxes) if (b->byUse && !b->over && sortByUse(*b)) { b->hot = b->focus = -1; paint(*b); changed(); }
+    for (auto b : L.boxes) if (!b->over) { bool a = b->byUse && sortByUse(*b), c = b->recent && rankPlayed(*b); if (a || c) { b->hot = b->focus = -1; paint(*b); changed(); } }
 }
 static bool movingBox();
 static void arrange() {
@@ -663,7 +678,7 @@ static void fadeStep() {
 // ---- moving items around
 
 static void moveItems(const Strs& keys, Box* to, int at) { // at counts what is shown
-    std::vector<int> list = shown(*to); int real = at < 0 || at >= (int)list.size() ? (int)to->items.size() : list[at];
+    std::vector<int> list = shown(*to); if (at >= 0 && to->recent) at = std::max(at, topRow(*to, colsOf(*to))); int real = at < 0 || at >= (int)list.size() ? (int)to->items.size() : list[at]; // the row of what was played last arranges itself
     std::vector<Item> got; Strs was; bool inside_ = true, handled = false; for (auto& i : to->items) was.push_back(keyOf(i));
     std::vector<char> hands; for (auto& i : to->items) hands.push_back(i.hand);
     for (auto& k : keys) {
@@ -672,7 +687,7 @@ static void moveItems(const Strs& keys, Box* to, int at) { // at counts what is 
         got.push_back(std::move(b->items[n])); b->items.erase(b->items.begin() + n);
         if (b == to && n < real) real--;
     }
-    for (auto& i : got) { i.hand = true; i.sel = false; if (i.askedPx != D(*to, L.icon)) i.askedPx = 0; }
+    for (auto& i : got) { i.hand = true; i.sel = false; if (!inside_) i.rank = 0; if (i.askedPx != D(*to, L.icon)) i.askedPx = 0; }
     to->items.insert(to->items.begin() + std::min<size_t>(real, to->items.size()), std::make_move_iterator(got.begin()), std::make_move_iterator(got.end()));
     if (inside_) { handled = true; for (size_t n = 0; n < was.size(); n++) handled &= keyOf(to->items[n]) == was[n]; } // let go where it was: nothing was moved by hand
     if (handled) for (size_t n = 0; n < was.size(); n++) to->items[n].hand = hands[n];
@@ -779,7 +794,7 @@ struct Target final : IDropTarget {
             if (y > g.title && y < g.y0 + D(*b, 18)) b->scroll -= D(*b, 6); else if (y > b->rc.bottom - b->rc.top - D(*b, 22)) b->scroll += D(*b, 6);
             b->scroll = std::max(0, std::min(b->scroll, g.all - g.view));
             int col = std::max(0, std::min(g.cols, (x - g.x0 + g.cw / 2) / g.cw)), row = std::max(0, (y - g.y0 + b->scroll) / g.ch);
-            at = std::min(n, row * g.cols + col);
+            at = std::min(n, std::max(row * g.cols + col, b->recent ? topRow(*b, g.cols) : 0));
         }
         Box* tab = *e ? tabAt(*b, {x, y}) : nullptr; if (tab && tab->kind == 'F') tab = nullptr;
         if (tab != dropTab) { dropTab = tab; paint(*b); }
@@ -906,7 +921,7 @@ static void renameItem(const Str& key) {
 // ---- opening and menus
 
 static void openItems(const std::vector<Item*>& v) {
-    for (auto i : v) i->used++;
+    for (auto i : v) { i->used++; if (!i->play.empty()) i->last = nowSeconds(); }
     putBack(false); changed(); Str in; for (auto i : v) in += (in.empty() ? L"" : L"\n") + pathOf(*i);
     if (!in.empty()) startJob(JobOpen, in, {}, 0, {}, 0, 0, nullptr);
 }
@@ -924,7 +939,7 @@ static void sub(HMENU m, HMENU s, const wchar_t* t) { AppendMenuW(m, MF_POPUP | 
 static void doAsked(int boxId, const Strs& keys, int code) {
     if (!code) return;
     if (code == AskRename && !keys.empty()) { renameItem(keys[0]); return; }
-    if (code == AskOpened) { for (auto& k : keys) { Box* b; int n; if (find(k, &b, &n)) b->items[n].used++; } putBack(false); changed(); byUse(); return; }
+    if (code == AskOpened) { for (auto& k : keys) { Box* b; int n; if (find(k, &b, &n)) { Item& i = b->items[n]; i.used++; if (!i.play.empty()) i.last = nowSeconds(); } } putBack(false); changed(); byUse(); return; }
     Box* from = L.byId(boxId); Strs use = keys;
     if (from && from->kind == 'F' && code != AskTakeOut) { use.clear(); for (auto& i : std::vector<Item>(from->items)) if (std::find(keys.begin(), keys.end(), keyOf(i)) != keys.end()) use.push_back(adopt(i.id, L"")); }
     if (code == AskTakeOut) for (auto& k : keys) { Box* b; int n; if (!find(k, &b, &n)) continue; if (b->items[n].kind == 'G') L.gone.push_back(b->items[n].id); if (b->items[n].kind == 'G' || b->items[n].kind == 'L') b->items.erase(b->items.begin() + n); }
@@ -985,7 +1000,7 @@ static void quit(bool normal) {
     ExitProcess(0);
 }
 
-enum { M_HIDE = 1, M_NEW, M_FOLDER, M_ONE, M_SPLIT, M_NOGAMES, M_BACK, M_SORT, M_LOCK, M_SINGLE, M_START, M_ABOUT, M_QUIT, M_REMOVE, M_REPORT, M_KEY, M_UPDATE, M_JOIN, M_RULES, M_ICON = 30, M_SEE = 40, B_NAME = 60, B_ROLL, B_KEEP, B_SORT, B_FIT, B_REMOVE, B_OPEN, B_USE, B_SPLIT, B_COLOR = 80, M_KIND = 200, M_KINDS = 300, B_JOIN = 1000 };
+enum { M_HIDE = 1, M_NEW, M_FOLDER, M_ONE, M_SPLIT, M_NOGAMES, M_BACK, M_SORT, M_LOCK, M_SINGLE, M_START, M_ABOUT, M_QUIT, M_REMOVE, M_REPORT, M_KEY, M_UPDATE, M_JOIN, M_RULES, M_ICON = 30, M_SEE = 40, B_NAME = 60, B_ROLL, B_KEEP, B_SORT, B_FIT, B_REMOVE, B_OPEN, B_USE, B_SPLIT, B_RECENT, B_COLOR = 80, M_KIND = 200, M_KINDS = 300, B_JOIN = 1000 };
 static const int iconSizes[] = {32, 48, 64, 96}, sees[] = {25, 45, 62, 80, 100};
 static bool updating; static void report(); static void keyWindow(); static void rulesWindow();
 static void doMenu(int c, POINT p, int from = 0) { // from: the box whose menu it was
@@ -1061,7 +1076,7 @@ static void boxMenu(Box& b, POINT p) {
     line(m, B_NAME, L"Rename"); for (int k = 0; k < 8; k++) line(c, B_COLOR + k, colorNames[k], b.color % 8 == k); sub(m, c, L"Color");
     if (b.kind == 'F') line(m, B_OPEN, L"Open this folder");
     line(m, B_ROLL, b.rolled ? L"Keep it open" : L"Roll up"); line(m, B_KEEP, L"Stay when the others are hidden", b.keep);
-    if (b.kind != 'F') { line(m, B_SORT, L"Sort by name"); line(m, B_USE, L"Most used first", b.byUse); }
+    if (b.kind != 'F') { line(m, B_SORT, L"Sort by name"); line(m, B_USE, L"Most used first", b.byUse); bool game = b.recent; for (auto& i : b.items) game |= !i.play.empty(); if (game) line(m, B_RECENT, L"Recently played on top", b.recent); }
     line(m, B_FIT, L"Fit to its icons");
     for (auto x : L.boxes) if (x != &b && x->kind != 'O' && !(b.tab && x->tab == b.tab)) { line(j, B_JOIN + x->id, menuText(x->title).c_str()); others++; }
     if (others) sub(m, j, L"Join with"); else DestroyMenu(j);
@@ -1079,6 +1094,7 @@ static void boxMenu(Box& b, POINT p) {
     if (k == B_NAME) { renameBox(*x); return; }
     if (k >= B_COLOR && k < B_COLOR + 8) x->color = k - B_COLOR;
     if (k == B_USE) { x->byUse = !x->byUse; if (x->byUse) sortByUse(*x); }
+    if (k == B_RECENT) { x->recent = !x->recent; x->scroll = 0; x->hot = x->focus = -1; if (x->recent) { played(); rankPlayed(*x); watchPlayed(); } }
     if (k == B_OPEN) startJob(JobOpen, x->path, {}, 0, {}, 0, 0, nullptr);
     if (k == B_ROLL) { x->rolled = !x->rolled; x->open = false; }
     if (k == B_KEEP) x->keep = !x->keep;
@@ -1451,10 +1467,10 @@ static void report() {
     for (auto b : L.boxes) if (b->kind != 'F') for (auto& i : b->items) if (i.here && !i.shop.empty()) { games++; for (auto& t : i.tags) coop += t == L"Co-op"; }
     o += num(games) + L" games in boxes, " + num(coop) + L" of them co-op\n\nBOXES\n";
     for (auto b : L.boxes) {
-        o += b->title + L" (" + Str(1, b->kind) + (b->role.empty() ? L"" : L", " + b->role) + L"): " + num((long long)shown(*b).size()) + L" icons" + (b->tab ? b->front ? L", tab in front" : L", tab" : L"") + L"\n";
+        o += b->title + L" (" + Str(1, b->kind) + (b->role.empty() ? L"" : L", " + b->role) + L"): " + num((long long)shown(*b).size()) + L" icons" + (b->tab ? b->front ? L", tab in front" : L", tab" : L"") + (b->recent ? L", recently played on top" : L"") + L"\n";
         if (b->kind != 'F') for (auto& i : b->items) if (i.here && (!i.shop.empty() || i.dead)) {
             bool c = false; for (auto& t : i.tags) c |= t == L"Co-op";
-            o += L"   " + labelOf(i) + L": " + (i.shop.empty() ? L"no game" : i.shop) + (i.kind == 'G' ? L"" : L", shortcut") + (i.hand ? L", put here by hand" : L"") + (i.dead ? L", GRAY: the game is gone" : L"") + (i.shop != L"steam" ? L"" : i.tags.empty() ? L", kind not known" : c ? L", co-op" : L"") + L"\n";
+            o += L"   " + labelOf(i) + L": " + (i.shop.empty() ? L"no game" : i.shop) + (i.kind == 'G' ? L"" : L", shortcut") + (i.hand ? L", put here by hand" : L"") + (i.dead ? L", GRAY: the game is gone" : L"") + (i.shop != L"steam" ? L"" : i.tags.empty() ? L", kind not known" : c ? L", co-op" : L"") + (i.last ? L", played " + num((nowSeconds() - i.last) / 86400) + L" days ago" : L"") + L"\n";
         }
     }
     HWND f = GetForegroundWindow();
@@ -1484,9 +1500,9 @@ static void trace(const wchar_t*, DWORD) {}
 static void dump() {
     Str o = L"hidden\t" + num(hidden) + L"\nlooked\t" + num(looked) + L"\nbusy\t" + num((long long)jobs.size()) + L"\nraw\t" + num(rawOn) + L"\ncalled\t" + num(called) + L"\t" + num(keyHeld) + L"\t" + num(L.key) + L"\ndesk\t" + num((LONG_PTR)desk.top) + L"\t" + num((LONG_PTR)desk.list) + L"\n";
     for (auto b : L.boxes) {
-        o += L"box\t" + num(b->id) + L"\t" + b->kind + L"\t" + b->role + L"\t" + b->title + L"\t" + num(b->rc.left) + L"\t" + num(b->rc.top) + L"\t" + num(b->rc.right) + L"\t" + num(b->rc.bottom) + L"\t" + num(b->dpi) + L"\t" + num(b->wnd && IsWindowVisible(b->wnd)) + L"\t" + b->mon + L"\t" + num(b->away) + L"\t" + num((LONG_PTR)b->wnd) + L"\t" + num(b->tab) + L"\t" + num(b->front) + L"\n";
+        o += L"box\t" + num(b->id) + L"\t" + b->kind + L"\t" + b->role + L"\t" + b->title + L"\t" + num(b->rc.left) + L"\t" + num(b->rc.top) + L"\t" + num(b->rc.right) + L"\t" + num(b->rc.bottom) + L"\t" + num(b->dpi) + L"\t" + num(b->wnd && IsWindowVisible(b->wnd)) + L"\t" + b->mon + L"\t" + num(b->away) + L"\t" + num((LONG_PTR)b->wnd) + L"\t" + num(b->tab) + L"\t" + num(b->front) + L"\t" + num(b->recent ? topRow(*b, colsOf(*b)) : 0) + L"\n";
         Grid g = gridOf(*b); auto list = shown(*b);
-        for (size_t n = 0; n < b->items.size(); n++) { auto& i = b->items[n]; int k = (int)(std::find(list.begin(), list.end(), (int)n) - list.begin()); RECT c = i.here ? cellOf(*b, g, k) : RECT{}; o += L"item\t" + num(b->id) + L"\t" + i.kind + L"\t" + i.id + L"\t" + labelOf(i) + L"\t" + num(i.here) + L"\t" + num(i.hand) + L"\t" + num(i.dead) + L"\t" + num(i.w) + L"\t" + num(b->rc.left + (c.left + c.right) / 2) + L"\t" + num(b->rc.top + c.top + g.ch / 3) + L"\t"; unsigned sum = 0; for (uint32_t x : i.px) sum = sum * 31 + x; o += num(sum) + L"\t" + num(i.used) + L"\t" + num(i.h) + L"\n"; }
+        for (size_t n = 0; n < b->items.size(); n++) { auto& i = b->items[n]; int k = (int)(std::find(list.begin(), list.end(), (int)n) - list.begin()); RECT c = i.here ? cellOf(*b, g, k) : RECT{}; o += L"item\t" + num(b->id) + L"\t" + i.kind + L"\t" + i.id + L"\t" + labelOf(i) + L"\t" + num(i.here) + L"\t" + num(i.hand) + L"\t" + num(i.dead) + L"\t" + num(i.w) + L"\t" + num(b->rc.left + (c.left + c.right) / 2) + L"\t" + num(b->rc.top + c.top + g.ch / 3) + L"\t"; unsigned sum = 0; for (uint32_t x : i.px) sum = sum * 31 + x; o += num(sum) + L"\t" + num(i.used) + L"\t" + num(i.h) + L"\t" + num(i.last) + L"\n"; }
     }
     o += L"typed\t" + typed + L"\t" + (typed.empty() ? L"" : [] { Str s; for (auto i : hits()) s += labelOf(*i) + L"|"; return s; }()) + L"\n"; for (auto& r : L.rules) o += L"rule\t" + ruleText(r) + L"\n";
     saveText(homeDir() + L"\\state.txt", o + traced + L"end\n"); traced.clear();
@@ -1519,6 +1535,7 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == T_SCREENS) { readScreens(); arrange(); }
         if (w == T_ICONS) askIcons();
         if (w == T_TRAY) addTray();
+        if (w == T_PLAYED) played();
         if (w == T_FOLD) { readFolderBoxes(); for (auto b : L.boxes) if (b->kind == 'F') paint(*b); askIcons(); }
         if (w == T_EARLY && !counted) { early = counted = true; for (auto b : L.boxes) if (!b->mon.empty()) early = false; arrange(); }
         if (w == T_UP && called && !oursOnTop(GetForegroundWindow())) putBack(false);
@@ -1593,16 +1610,18 @@ static int boxes() {
     looked = true; watch();
     const wchar_t un[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
     RegOpenKeyExW(HKEY_LOCAL_MACHINE, un, 0, KEY_NOTIFY | KEY_WOW64_64KEY, &regKeys[0]); RegOpenKeyExW(HKEY_LOCAL_MACHINE, un, 0, KEY_NOTIFY | KEY_WOW64_32KEY, &regKeys[1]); RegOpenKeyExW(HKEY_CURRENT_USER, un, 0, KEY_NOTIFY, &regKeys[2]);
-    for (int i = 0; i < 3; i++) { regEvents[i] = CreateEventW(nullptr, FALSE, FALSE, nullptr); if (regKeys[i]) watchReg(i); }
+    for (int i = 0; i < REGALL; i++) { regEvents[i] = CreateEventW(nullptr, FALSE, FALSE, nullptr); if (regKeys[i]) watchReg(i); }
+    watchPlayed();
 
     for (;;) {
         MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) quit(true); if (rulesWnd && IsDialogMessageW(rulesWnd, &m)) continue; TranslateMessage(&m); DispatchMessageW(&m); }
         if (mouseBusy) { mouseBusy = false; if (!handsOn()) Sleep(12); } // a fast mouse sends thousands of times a second; take them in one go
-        std::vector<HANDLE> hs(regEvents, regEvents + 3); DWORD wait = INFINITE; ULONGLONG now = GetTickCount64();
+        std::vector<HANDLE> hs(regEvents, regEvents + REGALL); DWORD wait = INFINITE; ULONGLONG now = GetTickCount64();
         for (auto& j : jobs) { hs.push_back(j.proc); if (j.limit) { if (now >= j.limit) { TerminateProcess(j.proc, 9); j.limit = 0; } else wait = std::min<DWORD>(wait, (DWORD)(j.limit - now)); } }
         DWORD r = MsgWaitForMultipleObjectsEx((DWORD)hs.size(), hs.data(), wait, QS_ALLINPUT, MWMO_ALERTABLE | MWMO_INPUTAVAILABLE);
-        if (r < 3) { watchReg(r); if (L.games) SetTimer(mainWnd, T_SHOP, SHOPWAIT, nullptr); }
-        else if (r < hs.size()) finish(r - 3);
+        if (r < REGS) { watchReg(r); if (L.games) SetTimer(mainWnd, T_SHOP, SHOPWAIT, nullptr); }
+        else if (r < REGALL) { if (anyRecent()) { watchReg(r); SetTimer(mainWnd, T_PLAYED, 1000, nullptr); } else { RegCloseKey(regKeys[r]); regKeys[r] = nullptr; } }
+        else if (r < hs.size()) finish(r - REGALL);
     }
 }
 
