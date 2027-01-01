@@ -1,11 +1,4 @@
-0.4.2
-- A game that has its own shortcut on your desktop shows once, as that shortcut.
-- Xbox app games get a full-size picture.
-- Xbox app games you uninstalled no longer show up when their folder is left behind.
-- "Save a report of what it sees" now also lists shortcuts Stowaway could not match to a game.
-- Type to find: press the key (Ctrl + Alt + B), type a few letters, press Enter to open it.
-- Tabs: right-click a box's name, then "Join with". "Split off" undoes it. Nothing joins by itself.
-- Your own sorting rules, in the menu of the icon by the clock. You see what a rule would move before you turn it on.
-- A key that brings the boxes up over your open programs. You can change it or turn it off.
-- "Check for updates" in the menu of the icon by the clock. It looks at this page.
-- About 17 bugs fixed.
+0.5.0
+- Recently played on top: right-click a box's name and turn it on. Its top row then shows the games in that box you played last, as many as fit across. The box stays the same size, and each game still shows once.
+- It counts games you start from Steam itself, and games from other shops when Windows notices them running.
+- Each box has its own switch, and it's off until you turn it on.
